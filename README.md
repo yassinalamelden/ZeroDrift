@@ -55,7 +55,7 @@ from utils.config import load_config
 cfg = load_config()             # also sets all random seeds
 ```
 
-The repo is private, so on Kaggle/Colab clone with a GitHub personal access token stored as a notebook secret, never pasted into a cell.
+GitHub Codespaces also works for editing and quick CPU checks: **Code -> Codespaces -> Create codespace on main**, then `pip install -r requirements.txt`. Train on Kaggle or a local GPU, not in the codespace.
 
 ## Data
 
