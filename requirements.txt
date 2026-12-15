@@ -1,0 +1,18 @@
+# Python 3.10+
+# EMBER2024 feature library (installs lightgbm, polars, scikit-learn, pefile, huggingface_hub)
+thrember @ git+https://github.com/FutureComputing4AI/EMBER2024.git
+
+torch>=2.1          # on Kaggle/Colab keep the preinstalled CUDA build
+numpy
+pandas
+scikit-learn>=1.5
+lightgbm>=4.6
+pyyaml
+tqdm
+matplotlib
+seaborn
+umap-learn
+gradio>=4.0
+
+# optional
+# wandb

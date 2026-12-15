@@ -1,0 +1,48 @@
+# ---- Data: never commit (EMBER2024 is ~20 GB for our subset) ----
+data/raw/
+data/vectorized/
+data/processed/
+*.jsonl
+*.jsonl.gz
+*.dat
+*.npy
+*.npz
+*.parquet
+*.h5
+*.pkl
+*.joblib
+
+# ---- Model weights / checkpoints (share via Google Drive or Kaggle datasets) ----
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.txt.model
+lgbm_models/
+
+# ---- Experiment tracking ----
+wandb/
+runs/
+lightning_logs/
+mlruns/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# ---- Secrets / env ----
+.env
+kaggle.json
+*.key
+
+# ---- OS / editors ----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

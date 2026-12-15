@@ -1,0 +1,65 @@
+# ZeroDrift: one config for every experiment.
+# Override per run with a copy (e.g. configs/exp_supcon_l05.yaml), never by editing code.
+
+seed: 42
+deterministic: true          # cudnn deterministic; slightly slower, reproducible
+
+paths:
+  data_root: data/raw        # thrember downloads JSONL and writes .dat vectors here (git-ignored)
+  checkpoints: checkpoints
+  results: results           # every run appends metrics CSVs here (tracked in git)
+  figures: report/figures
+  lgbm_models: lgbm_models   # official EMBER2024 LightGBM models
+
+data:
+  file_type: Win64           # start with ".NET" (small) to build the pipeline, then Win64
+  include_challenge: true
+  label_type: family         # extra labels for SupCon; binary labels always used for Head 1
+  family_class_min: 10       # families with fewer samples are ignored (thrember default)
+  # Week-based splits (never mix weeks; test/challenge never used for tuning)
+  train_weeks: [1, 48]
+  val_weeks: [49, 52]
+  test_weeks: [53, 64]       # 12 test weeks, grouped by month for continual updates
+  log_transform: true        # log1p on heavy count features
+  standardize: true          # fit scaler on training split only
+  benign_subsample: 1.0      # set 0.5 if RAM runs out
+  num_workers: 2
+
+model:
+  name: resmlp               # resmlp (main) | ft_transformer (stretch)
+  hidden_dims: [512, 256, 128]
+  n_blocks: 4
+  embedding_dim: 128
+  dropout: 0.25
+  batchnorm: true
+  projection_dim: 64         # Head 2 (SupCon), training only
+
+train:
+  epochs: 30
+  batch_size: 1024
+  optimizer: adamw
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  scheduler: cosine
+  loss: bce                  # bce | drbce
+  class_weights: auto
+  early_stopping:
+    metric: val_tpr_at_1fpr
+    patience: 5
+  amp: true                  # mixed precision on GPU
+
+supcon:                      # WP4
+  enabled: false
+  lambda: 0.5                # sweep 0.1, 0.5, 1.0
+  temperature: 0.1
+
+continual:                   # WP4
+  enabled: false
+  label_budget: 0.05         # 5% labeled per month, chosen by uncertainty
+  pseudo_label_threshold: 0.98
+  finetune_epochs: 3
+  finetune_lr: 1.0e-4
+
+eval:
+  fpr_targets: [0.01, 0.001] # primary metrics: TPR @ 1% and 0.1% FPR
+  threshold_fpr: 0.01        # threshold applied to the challenge set
