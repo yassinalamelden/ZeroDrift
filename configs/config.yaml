@@ -5,17 +5,19 @@ seed: 42
 deterministic: true          # cudnn deterministic; slightly slower, reproducible
 
 paths:
-  data_root: data/raw        # thrember downloads JSONL and writes .dat vectors here (git-ignored)
+  data_root: data/raw        # downloaded EMBER2024 zips (git-ignored)
+  processed: data/processed  # .npy arrays + metadata, one folder per file type (git-ignored)
   checkpoints: checkpoints
   results: results           # every run appends metrics CSVs here (tracked in git)
   figures: report/figures
   lgbm_models: lgbm_models   # official EMBER2024 LightGBM models
 
 data:
-  file_type: Win64           # start with ".NET" (small) to build the pipeline, then Win64
+  file_type: Dot_Net         # Dot_Net (small, build the pipeline) | Win64 (final runs)
+  hf_revision: 3d23efef7c0f0b702c5024400cfff4c3744a3832  # fixed dataset version
+  vectorize_workers: 2       # parallel processes; raise it if you have more than 16 GB RAM
   include_challenge: true
-  label_type: family         # extra labels for SupCon; binary labels always used for Head 1
-  family_class_min: 10       # families with fewer samples are ignored (thrember default)
+  family_class_min: 10       # SupCon ignores families with fewer samples (thrember default)
   # Week-based splits (never mix weeks; test/challenge never used for tuning)
   train_weeks: [1, 48]
   val_weeks: [49, 52]
