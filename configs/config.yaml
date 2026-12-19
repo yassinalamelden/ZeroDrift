@@ -24,8 +24,8 @@ data:
   test_weeks: [53, 64]       # 12 test weeks, grouped by month for continual updates
   log_transform: true        # log1p on heavy count features
   standardize: true          # fit scaler on training split only
-  benign_subsample: 1.0      # set 0.5 if RAM runs out
-  num_workers: 2
+  clip: 10.0                 # limit scaled values to +/- this many standard deviations
+  num_workers: 0             # batches are read in the main process; workers cost RAM on Windows
 
 model:
   name: resmlp               # resmlp (main) | ft_transformer (stretch)
