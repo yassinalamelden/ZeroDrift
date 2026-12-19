@@ -23,7 +23,7 @@ We train a neural encoder on one year of [EMBER2024](https://github.com/FutureCo
 configs/config.yaml   all hyperparameters (one file, override by copying)
 utils/                seed.py (fixed seeds), config.py, results.py (metrics -> CSV)
 scripts/              download_data.py (thrember download + vectorize)
-data/                 WP1 loader + preprocessing code (arrays in data/raw/, git-ignored)
+data/                 WP1 loader + preprocessing code (zips in data/raw/, arrays in data/processed/, git-ignored)
 models/               WP3 residual MLP encoder, heads, FT-Transformer (stretch)
 train/                training scripts: LightGBM, ZeroDrift, SupCon, continual loop
 eval/                 shared evaluate.py, plots
@@ -60,14 +60,16 @@ GitHub Codespaces also works for editing and quick CPU checks: **Code -> Codespa
 ## Data
 
 ```bash
-python -m scripts.download_data   # .NET first (set data.file_type in config), then Win64 + challenge
+python -m scripts.download_data --limit 50   # quick check: 50 rows per week
+python -m scripts.download_data              # full run for data.file_type (Dot_Net first, then Win64)
 ```
 
-| Subset | Size |
-|---|---|
-| .NET train / test | 1.8 GB / 425 MB |
-| Win64 train / test | 12.9 GB / 2.5 GB |
-| Challenge | 126 MB |
+| Subset | Download | Arrays | Train / test rows | Challenge rows |
+|---|---|---|---|---|
+| .NET (`Dot_Net`) | 1.2 GB | 3.3 GB | 260,000 / 59,953 | 829 |
+| Win64 | 7.0 GB | 6.6 GB | 520,000 / 120,000 | 814 |
+
+The challenge archive (32 MB) has 6,315 files of all types; we keep only those matching `data.file_type`. The published .NET files contain repeats; we keep each file once, at its first appearance. A full run briefly needs extra space, up to the size of the largest array.
 
 Split rule: train weeks 1-48, validate on weeks 49-52, test on the 12 test weeks. Never tune on test or challenge data.
 
