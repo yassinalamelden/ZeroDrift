@@ -193,8 +193,10 @@ def compare_all(weekly: pl.DataFrame) -> pl.DataFrame:
     """Adjust the available primary tests together and list each contrast once.
 
     `real` needs a bootstrap interval that excludes zero. Primary rows also need a
-    Holm-adjusted `p_block` below 0.05. The before period is descriptive only: every
-    arm scores weeks 17-20 with the same start model, so `real` is always False there.
+    Holm-adjusted `p_block` below 0.05. The before period (weeks 17-24) is descriptive
+    only, so `real` is always False there: it holds just two update blocks, and the
+    first (weeks 17-20) is scored by the same start model in every ZeroDrift arm, so
+    at most one block carries a difference, too little for an interval to mean much.
     """
     means = _means(weekly)
     primary = [item for item in PRIMARY if item[0] in means and item[1] in means]
