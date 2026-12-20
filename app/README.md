@@ -22,3 +22,20 @@ Needs the arrays (`python -m scripts.download_data`) and the checkpoint. The map
 - [x] Pick a test or challenge sample, show the probability and the decision at the 1% FPR threshold
 - [x] Nearest training files in embedding space, and the position on the map
 - [x] Score a pasted feature record
+
+## Option 1: polished page
+
+```bash
+python -m app.demo_polished              # http://127.0.0.1:7860, same options as app.demo
+```
+
+The same model, data and checks as `app.demo`, with a designed page:
+
+- one-click **Show me a miss / a catch / a false alarm / any file** (false alarms come from the test weeks, since the challenge set has no clean files),
+- search by the start of a sha256 or by family,
+- a verdict card: a caught / missed / false alarm chip, the probability, a bar with the 84.6% threshold, and a one-line explanation from the nearest training files,
+- the 8 most similar training files as cards,
+- an interactive map (zoom, pan, hover for family and week),
+- dark mode, and keyboard shortcuts for live demos: **R** random, **M** miss, **C** catch, **F** false alarm.
+
+![Option 1 showing a challenge file that ZeroDrift misses](screenshot_polished.png)

@@ -15,6 +15,7 @@ matplotlib
 seaborn
 umap-learn
 gradio>=4.0
+plotly          # interactive map in app/demo_polished.py
 pytest
 
 # optional
