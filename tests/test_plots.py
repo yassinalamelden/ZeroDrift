@@ -40,6 +40,15 @@ def test_incomplete_rerun_uses_older_weekly_scores(tmp_path):
     assert selected.select("started", "week", "fpr").rows() == [("run1", 30, .01), ("run1", 31, .02)]
 
 
+def test_other_file_type_rows_are_not_plotted(tmp_path):
+    weekly = pl.DataFrame({"run": ["random"] * 2, "share": [.025] * 2, "delay": [0] * 2,
+                           "seed": [42] * 2, "started": ["run1", "run2"], "week": [30, 30],
+                           "file_type": ["Dot_Net", "Win64"], "fpr": [.01, .99]})
+    weekly.write_csv(tmp_path / "continual_weekly.csv")
+    weekly.select("run", "share", "delay", "seed", "started", "file_type").write_csv(tmp_path / "continual.csv")
+    assert plots._continual_weekly(tmp_path)["fpr"].to_list() == [.01]
+
+
 @pytest.fixture
 def study_results(tmp_path):
     weekly, summary = [], []

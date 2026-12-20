@@ -108,7 +108,8 @@ def _continual_weekly(results: Path) -> pl.DataFrame | None:
     blocks = results / "continual.csv"
     if not path.exists() or not blocks.exists():
         return None
-    return latest_runs(pl.read_csv(path), pl.read_csv(blocks))
+    file_type = load_config(seed=False)["data"]["file_type"]
+    return latest_runs(pl.read_csv(path), pl.read_csv(blocks), file_type)
 
 
 def _week_axis(ax):
@@ -192,20 +193,21 @@ def label_budget(results: Path) -> plt.Figure | None:
 
 
 def calibration(results: Path) -> plt.Figure | None:
-    """Realized weekly FPR and Wilson intervals for two matched seed-42 runs."""
+    """Realized weekly FPR and Wilson intervals for two matched runs of the first seed."""
     weekly = _continual_weekly(results)
     if weekly is None:
         return None
+    seed = load_config(seed=False)["continual"]["seeds"][0]
     fig, ax = plt.subplots(figsize=(9, 4))
     ax.axhspan(.01 - .0045, .01 + .0045, color=MUTED, alpha=.15, label="Noise floor (±0.45 pp)")
     for run in ("threshold_only", "random"):
         share, label, color, style = CONTINUAL_ARMS[run]
-        w = weekly.filter(pl.col("share").round(6) == share, run=run, delay=0, seed=42).sort("week")
+        w = weekly.filter(pl.col("share").round(6) == share, run=run, delay=0, seed=seed).sort("week")
         ax.fill_between(w["week"], w["fpr_low"], w["fpr_high"], color=color, alpha=.18)
         ax.plot(w["week"], w["fpr"], color=color, ls=style, label=label)
     ax.axhline(.01, color=INK, ls="--", lw=1.2, label="1% target")
     _week_axis(ax)
-    ax.set(title="Weekly false positive rates with Wilson intervals (seed 42)", ylabel="False positive rate", xlabel="Test week",
+    ax.set(title=f"Weekly false positive rates with Wilson intervals (seed {seed})", ylabel="False positive rate", xlabel="Test week",
            ylim=(0, None))
     fig.legend(*ax.get_legend_handles_labels(), loc="upper center", ncols=5, fontsize=9)
     fig.tight_layout(rect=(0, 0, 1, .91))

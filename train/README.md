@@ -35,9 +35,8 @@ Every script starts with `cfg = load_config()` (seeds are set there) and ends wi
 python -m train.continual
 python -m train.continual --runs frozen
 python -m train.continual --runs random --shares 0.025 --seeds 42
-python -m train.continual --runs lgbm_random --set data.file_type=Win64
 ```
 
-By default the experiment runs all nine arms with their configured training shares and seeds. The frozen and LightGBM controls use only the first selected seed. Each model starts with its own 1% FPR threshold from the clean files in validation weeks 13-16.
+`--set` overrides are not recorded in the result rows, only the file type is. By default the experiment runs all nine arms with their configured training shares and seeds. The frozen and LightGBM controls use only the first selected seed. Each model starts with its own 1% FPR threshold from the clean files in validation weeks 13-16.
 
 On the full stream (weeks 17-64), the frozen run compares its weekly TPR at 1% FPR and fixed-threshold FPR with `weekly/<file_type>/horizon_old_zerodrift.csv` in the results directory. A gap larger than two files stops the experiment.
