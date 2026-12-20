@@ -213,6 +213,7 @@ def _update(cfg, spec, stream, learner, seed, k, training, calibration, threshol
         if trace is not None:
             trace.append({"event": "update", "block": k,
                           "pool": {(b, i) for b in arrived for i in training[b]},
+                          "calibration_slice": {(b, i) for b in arrived for i in calibration[b]},
                           "calibration": {(b, i) for b in recent for i in calibration[b]
                                           if spec.recalibrate and stream.splits[b].y[i] == 0}})
     if spec.recalibrate:

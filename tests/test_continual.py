@@ -6,9 +6,11 @@ import numpy as np
 import pytest
 
 from data.dataset import load_split
+from eval.evaluate import threshold_at_fpr
 from train import train_zerodrift
-from train.continual import (RUNS, ZeroDriftLearner, load_start_model, load_stream, predict_array,
+from train.continual import (RUNS, Stream, ZeroDriftLearner, load_start_model, load_stream, predict_array,
                              run_stream, start_config, week_rows)
+from train.continual_stream import draw_slices
 
 
 @pytest.fixture
@@ -55,14 +57,19 @@ def test_no_label_is_used_before_its_block_is_scored(study):
     scored = set()
     updates = [e for e in trace if e["event"] == "update"]
     assert [e["block"] for e in updates] == list(range(1, 12))
-    reserved = set.union(*(e["calibration"] for e in updates))
+    reserved = set.union(*(e["calibration_slice"] for e in updates))
     for event in trace:
         k = event["block"]
         if event["event"] == "score":
             scored.add(k)
         else:
             assert k in scored and len(event["pool"]) == 80 * k
-            assert all(b in scored and b < k for b, _ in event["pool"] | event["calibration"])
+            assert len(event["calibration_slice"]) == 80 * k
+            assert event["calibration"] == {
+                (b, i) for b, i in event["calibration_slice"]
+                if b >= k - 2 and study[1].splits[b].y[i] == 0
+            }
+            assert all(b in scored and b < k for b, _ in event["pool"] | event["calibration_slice"])
             assert not reserved & event["pool"]
     assert [r["labels_used"] for r in blocks] == [160 * k for k in range(1, 13)]
 
@@ -92,3 +99,29 @@ def test_threshold_stays_with_too_few_calibration_files(stream_cfg, study):
 
 def test_same_seed_gives_identical_rows(study):
     assert study[0]("uncertainty") == study[0]("uncertainty")
+
+
+@pytest.mark.parametrize("name", ["threshold_only", "random"])
+def test_threshold_uses_recent_benign_rows_after_update(name, stream_cfg, study):
+    """Rebuild the expected thresholds independently of the loop and its trace."""
+    _, stream, model, scaler, validation = study
+    stream = Stream(stream.blocks[:4], stream.splits[:4])
+    spec = RUNS[name]
+    share = 0.2 if spec.updates else 0.0
+    replay = load_split(start_config(stream_cfg), "train")
+    learner = ZeroDriftLearner(stream_cfg, deepcopy(model), scaler, "cpu", replay)
+    blocks, _ = run_stream(stream_cfg, spec, share, 42, stream, learner, validation)
+    assert blocks[0]["threshold"] == validation
+    assert blocks[1]["threshold"] != validation
+
+    reference = ZeroDriftLearner(stream_cfg, deepcopy(model), scaler, "cpu", replay)
+    benign, features, labels = [], [], []
+    for k, split in enumerate(stream.splits[:3]):
+        cal, train = draw_slices(len(split.y), 0.2, share, spec.rule, 42, k)
+        benign.append(split.X[cal[split.y[cal] == 0]])
+        if spec.updates:
+            features.append(split.X[train])
+            labels.append(split.y[train])
+            reference.update(np.concatenate(features), np.concatenate(labels), 42, k)
+        scores = reference.score(np.concatenate(benign[-2:]))
+        assert blocks[k + 1]["threshold"] == threshold_at_fpr(scores, 0.01)
