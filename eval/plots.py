@@ -4,6 +4,7 @@
 
 No number is typed by hand here: results come from results/, diagrams from the config.
 """
+from math import floor
 from pathlib import Path
 
 import matplotlib
@@ -93,21 +94,21 @@ def drift_year(results: Path) -> plt.Figure:
 
 
 CONTINUAL_ARMS = {
-    "frozen": (0.0, "Frozen", MUTED, "-"),
     "threshold_only": (0.0, "Threshold only", AQUA, "--"),
     "random": (0.025, "Random 2.5%", BLUE, "-"),
     "uncertainty": (0.025, "Uncertainty 2.5%", VIOLET, "--"),
     "all_labels": (0.975, "All labels", INK, ":"),
     "lgbm_random": (0.025, "LightGBM random 2.5%", ORANGE, "-."),
+    "frozen": (0.0, "Frozen", MUTED, "-"),
 }
 
 
 def _continual_weekly(results: Path) -> pl.DataFrame | None:
     path = results / "continual_weekly.csv"
-    if not path.exists():
-        return None
     blocks = results / "continual.csv"
-    return latest_runs(pl.read_csv(path), pl.read_csv(blocks) if blocks.exists() else None)
+    if not path.exists() or not blocks.exists():
+        return None
+    return latest_runs(pl.read_csv(path), pl.read_csv(blocks))
 
 
 def _week_axis(ax):
@@ -121,35 +122,58 @@ def continual_lines(results: Path) -> plt.Figure | None:
     weekly = _continual_weekly(results)
     if weekly is None:
         return None
-    fig, (a, b) = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
+    fig, (a, b) = plt.subplots(2, 1, figsize=(9, 6.4), sharex=True)
     for run, (share, label, color, style) in CONTINUAL_ARMS.items():
         scores = seed_mean(weekly, (run, share, 0))
         for ax, metric in ((a, "tpr_at_1fpr"), (b, "fpr")):
-            ax.plot(scores["week"], scores[metric], color=color, ls=style, label=label, lw=1.6)
+            ax.plot(scores["week"], scores[metric], color=color, ls=style, label=label,
+                    lw=2.5 if ax is a and run == "frozen" else 1.6)
     for ax in (a, b):
         _week_axis(ax)
     b.axhline(.01, color=MUTED, ls="--", lw=1.2, label="1% target")
-    a.set(title="Malware caught at 1% FPR", ylabel="True positive rate")
-    b.set(title="Clean files flagged at the run's threshold", ylabel="False positive rate", xlabel="Test week")
+    a.set_title("Malware caught at 1% FPR", pad=19)
+    a.text(0, 1.015, "Threshold only = Frozen here (this metric ignores the threshold)",
+           transform=a.transAxes, fontsize=9, color=MUTED)
+    _label_tpr_axis(a, "True positive rate")
+    b.set(title="Clean files flagged at the run's threshold", ylabel="False positive rate", xlabel="Test week", ylim=(0, None))
     fig.legend(*b.get_legend_handles_labels(), loc="upper center", ncols=4, fontsize=9)
     fig.tight_layout(rect=(0, 0, 1, .91))
     return fig
 
 
+def _label_tpr_axis(ax, label):
+    # Round the lower limit down to a whole five percentage points so the label is exact.
+    bottom = max(0, floor(ax.get_ylim()[0] * 20) / 20)
+    ax.set_ylim(bottom=bottom)
+    ax.set_ylabel(f"{label}\n(Axis starts at {bottom:.0%})")
+
+
+def _budget_label(run, budget, seeds):
+    def count(n):
+        return f"{n} seed" if n == 1 else f"{n} seeds"
+
+    if seeds.n_unique() == 1:
+        return f"{run.capitalize()} ({count(seeds[0])})"
+    counts = ", ".join(f"{x * 100:g}%: {count(n)}" for x, n in zip(budget, seeds))
+    return f"{run.capitalize()} ({counts})"
+
+
 def label_budget(results: Path) -> plt.Figure | None:
     """After-period means and between-seed standard deviations by total label share."""
     path = results / "continual_summary.csv"
-    if not path.exists():
+    if not path.exists() or not (results / "continual.csv").exists():
         return None
     after = pl.read_csv(path).filter(period="after", delay=0).sort("share")
     calibration_share = load_config()["continual"]["calibration_share"]
-    fig, axes = plt.subplots(1, 2, figsize=(9, 3.8))
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4.3))
     for ax, metric, title in zip(axes, ("tpr_at_1fpr", "fpr"), ("Malware caught at 1% FPR", "Clean files flagged")):
         for run, color, marker in (("random", BLUE, "o"), ("uncertainty", VIOLET, "s")):
             rows = after.filter(run=run)
+            if rows.is_empty():
+                continue
             budget = calibration_share + rows["share"].round(6)
             ax.errorbar(budget, rows[f"{metric}_mean"], yerr=rows[f"{metric}_std"].to_numpy(),
-                        color=color, marker=marker, capsize=3, label=run.capitalize())
+                        color=color, marker=marker, capsize=3, label=_budget_label(run, budget, rows["seeds"]))
         for run in ("frozen", "all_labels"):
             share, label, color, _ = CONTINUAL_ARMS[run]
             ref = after.filter(pl.col("share").round(6) == share, run=run)
@@ -159,8 +183,11 @@ def label_budget(results: Path) -> plt.Figure | None:
         ax.set_xticks(sorted(set(calibration_share + after.filter(run="random")["share"].round(6))))
         ax.xaxis.set_major_formatter(PercentFormatter(1, decimals=1))
         ax.yaxis.set_major_formatter(PercentFormatter(1))
-    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncols=4)
-    fig.tight_layout(rect=(0, 0, 1, .90))
+    _label_tpr_axis(axes[0], "Weeks 33–64 mean")
+    axes[1].set_ylim(bottom=0)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncols=2, fontsize=9,
+               title="Points show mean ± standard deviation across seeds")
+    fig.tight_layout(rect=(0, 0, 1, .80))
     return fig
 
 
@@ -178,7 +205,8 @@ def calibration(results: Path) -> plt.Figure | None:
         ax.plot(w["week"], w["fpr"], color=color, ls=style, label=label)
     ax.axhline(.01, color=INK, ls="--", lw=1.2, label="1% target")
     _week_axis(ax)
-    ax.set(title="Weekly false positive rates with Wilson intervals (seed 42)", ylabel="False positive rate", xlabel="Test week")
+    ax.set(title="Weekly false positive rates with Wilson intervals (seed 42)", ylabel="False positive rate", xlabel="Test week",
+           ylim=(0, None))
     fig.legend(*ax.get_legend_handles_labels(), loc="upper center", ncols=5, fontsize=9)
     fig.tight_layout(rect=(0, 0, 1, .91))
     return fig
@@ -195,7 +223,9 @@ def drift_cause_bars(results: Path) -> plt.Figure | None:
     a.barh(rows["group"], rows["psi_clean"], color=BLUE)
     b.barh(rows["group"], rows["fraction_removed"], color=ORANGE)
     a.set(title="Clean-file distribution shift", xlabel="Population stability index (PSI)", ylabel="Feature group")
-    b.set(title="Stage A intervention", xlabel="Fraction of the FPR jump removed")
+    b.set(title="Neutralizing each group", xlabel="Share of the week-31 FPR jump removed")
+    b.text(.5, -.18, "Below zero, neutralizing made false alarms worse.\nBars need not sum to 100%.",
+           transform=b.transAxes, ha="center", va="top", fontsize=9, color=MUTED)
     b.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
     b.axvline(0, color=MUTED, lw=1)
     for ax in (a, b):
