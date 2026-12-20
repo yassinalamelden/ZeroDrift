@@ -17,3 +17,9 @@
 - **Why:** Resolve the three first-round review findings.
 - **Verify:** Targeted suite passed 17 tests. Full suite passed 99 tests.
 - **Next:** Controller reviews and commits.
+
+## 2026-12-20 15:09 · Codex (GPT-6) · Task 5 raw record helpers
+- **Changed:** Added feature slices, streaming record reader, profile projection, tests, README ranges and Task 5 report.
+- **Why:** Supply raw profile fields and feature column groups for drift-cause analysis.
+- **Verify:** Four targeted tests passed after RED. Full pytest suite passed all 103 tests.
+- **Next:** Claude to review before shipping.
