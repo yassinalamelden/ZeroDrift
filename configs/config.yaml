@@ -58,16 +58,13 @@ model:
 train:
   epochs: 30
   batch_size: 1024
-  optimizer: adamw
-  lr: 1.0e-3
+  lr: 3.0e-4
   weight_decay: 1.0e-4
-  scheduler: cosine
-  loss: bce                  # bce | drbce
-  class_weights: auto
+  class_weights: auto        # auto = balance the two classes | none
   early_stopping:
-    metric: val_tpr_at_1fpr
-    patience: 5
+    patience: 10             # epochs without a better average of validation TPR at 1% and 0.1% FPR
   amp: true                  # mixed precision on GPU
+  cache_on_gpu: true         # about 1.4 GB of GPU memory for Dot_Net, 2.7 GB for Win64
 
 supcon:                      # WP4
   enabled: false
