@@ -22,3 +22,20 @@ Needs the arrays (`python -m scripts.download_data`) and the checkpoint. The map
 - [x] Pick a test or challenge sample, show the probability and the decision at the 1% FPR threshold
 - [x] Nearest training files in embedding space, and the position on the map
 - [x] Score a pasted feature record
+
+## Option 2: web app (FastAPI)
+
+```bash
+python -m app.web.server                 # http://127.0.0.1:8000
+python -m app.web.server --port 8080     # another port; --host 0.0.0.0 to open it to the network
+```
+
+A FastAPI server (`app/web/server.py`) and one page of plain HTML, CSS and JavaScript (`app/web/static/`), no build step. It reuses the model and data code of `app.demo`. Five tabs:
+
+- **Live demo:** four example files picked by rule (the worst miss, a near miss, an evasive file that is caught, a false alarm), random miss / catch / false alarm buttons, search by sha256 or family, the verdict card, **ZeroDrift and LightGBM side by side**, a **what-if slider** for the false alarm rate (threshold, test and challenge results, and whether this file would be flagged), an interactive map (zoom, pan, hover, click a test or challenge dot to open it) with three layers, the nearest training files, and pasting a feature record.
+- **Results, Drift over a year, Challenge set:** the report tables and figures.
+- **About the project:** the dataset, safety, team and links.
+
+Keyboard: **R** random, **M** miss, **C** catch, **F** false alarm. The API is described at `/api/docs`. LightGBM needs its saved scores (`python -m train.train_lgbm`); without them the page shows ZeroDrift alone.
+
+![Option 2 showing a challenge file that ZeroDrift misses](web/screenshot.png)
