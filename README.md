@@ -11,7 +11,7 @@ We train a neural network on 48 weeks of [EMBER2024](https://github.com/FutureCo
 
 ## Results
 
-Test weeks 53-64. Both models are trained on weeks 1-48. The full tables are in [results/](results/), and the model is described in [report/model.md](report/model.md).
+Test weeks 53-64. Both models are trained on weeks 1-48. The full tables are in [results/](results/), and the model is described in [report/model.md](report/model.md). Read the full report: [PDF](report/ZeroDrift_Report.pdf).
 
 | Test metric | .NET: ZeroDrift | .NET: LightGBM | Win64: ZeroDrift | Win64: LightGBM |
 |---|---|---|---|---|
@@ -41,7 +41,7 @@ scripts/              download_data.py (download + vectorize)
 data/                 WP1 loader + preprocessing code (zips in data/raw/, arrays in data/processed/, git-ignored)
 models/               WP3 residual MLP encoder, heads, checkpoints
 train/                training scripts: LightGBM, ZeroDrift
-eval/                 evaluate.py, shared by every model
+eval/                 evaluate.py, shared by every model, and plots.py (figures)
 app/                  Gradio demo (planned)
 report/               report sections, slides, figures/
 results/              metrics CSVs (tracked) -> report tables
