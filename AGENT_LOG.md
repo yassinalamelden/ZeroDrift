@@ -11,3 +11,9 @@
 - **Why:** Quantify the effects of continual updates using paired weeks and four-week update blocks.
 - **Verify:** .venv/Scripts/python -m pytest -q passed all 95 tests. The CLI also processed a snapshot of the real frozen run.
 - **Next:** Controller reviews the implementation and runs the statistics after the remaining study inputs arrive.
+
+## 2026-12-20 07:40 · Codex (GPT-6) · Task 4 review fixes
+- **Changed:** Added invalid-metric and Holm validation, block-bootstrap regression coverage, aligned terminology in the spec and README, and appended the fix report.
+- **Why:** Resolve the three first-round review findings.
+- **Verify:** Targeted suite passed 17 tests. Full suite passed 99 tests.
+- **Next:** Controller reviews and commits.
