@@ -48,9 +48,8 @@ lgbm:                        # WP2 baseline: the official EMBER2024 settings
     verbosity: -1
 
 model:
-  name: resmlp               # resmlp (main) | ft_transformer (stretch)
-  hidden_dims: [512, 256, 128]
-  n_blocks: 4
+  name: resmlp
+  block_dims: [512, 512, 256, 128]  # output width of each residual block
   embedding_dim: 128
   dropout: 0.25
   batchnorm: true
