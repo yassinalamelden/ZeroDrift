@@ -27,6 +27,6 @@ To do
 - [x] Keep first-seen dates; split train (weeks 1-48), val (49-52), test (12 weeks, by month), challenge
 - [x] `preprocess.py`: log1p heavy counts, standardize with train stats only, save the scaler
 - [x] `dataset.py`: PyTorch Dataset/DataLoader over memory-mapped arrays
-- [ ] One-page data report (class balance per week, top families)
+- [x] Data report (class balance per week, top families): `python -m data.report`, figure `data_overview.png`, written up in [report/analysis.md](../report/analysis.md)
 
 Handoff: Day 3, loader works on .NET.
