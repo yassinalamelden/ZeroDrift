@@ -67,9 +67,9 @@ python -m scripts.download_data              # full run for data.file_type (Dot_
 | Subset | Download | Arrays | Train / test rows | Challenge rows |
 |---|---|---|---|---|
 | .NET (`Dot_Net`) | 1.2 GB | 3.3 GB | 260,000 / 59,953 | 829 |
-| Win64 | 7.0 GB | 6.6 GB | 520,000 / 120,000 | 814 |
+| Win64 | 7.0 GB | 6.6 GB | 520,000 / 119,993 | 814 |
 
-The challenge archive (32 MB) has 6,315 files of all types; we keep only those matching `data.file_type`. The published .NET files contain repeats; we keep each file once, at its first appearance. A full run briefly needs extra space, up to the size of the largest array.
+The challenge archive (32 MB) has 6,315 files of all types; we keep only those matching `data.file_type`. The published files contain repeats; we keep each file once, at its first appearance. A full run briefly needs extra space, up to the size of the largest array.
 
 Split rule: train weeks 1-48, validate on weeks 49-52, test on the 12 test weeks. Never tune on test or challenge data.
 

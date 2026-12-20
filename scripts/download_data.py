@@ -71,7 +71,7 @@ def part_paths(parts_dir: Path, week: int) -> tuple[Path, Path]:
 def unique_records(lines, file_type: str):
     """Yield each file of the wanted type once.
 
-    The published .NET archives list every file twice. The challenge files mix all file types.
+    The published .NET and Win64 archives list every file twice. The challenge files mix all file types.
     """
     seen = set()
     for line in lines:
