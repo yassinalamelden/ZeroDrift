@@ -186,6 +186,31 @@ def test_main_writes_block_and_weekly_rows(stream_cfg, study, monkeypatch, tmp_p
     assert len(started) == 1
 
 
+def test_run_stream_prints_a_line_per_block_before_its_update(study, capsys):
+    blocks, _ = study[0]("random")
+    lines = capsys.readouterr().out.splitlines()
+    block_lines = [line for line in lines if line.startswith("  block ")]
+    assert len(block_lines) == 12 == len(blocks)
+    assert block_lines[0].startswith("  block 17-20  TPR@1%FPR ")
+    assert block_lines[-1].endswith(f"labels {blocks[-1]['labels_used']:,}")
+    assert all("FPR " in line and "thr " in line for line in block_lines)
+    assert len([line for line in lines if line.startswith("    update ")]) == 12
+    first = lines.index(block_lines[0])
+    assert lines[first + 1].startswith("    update ") and lines[first + 2] == block_lines[1]
+
+
+def test_main_prints_plan_headers_and_eta(stream_cfg, monkeypatch, capsys):
+    monkeypatch.setattr(continual, "load_config", lambda: stream_cfg)
+    monkeypatch.setattr(continual.torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr("sys.argv", ["continual", "--runs", "random", "--shares", "0.2",
+                                     "--seeds", "42", "43"])
+    continual.main()
+    out = capsys.readouterr().out
+    assert "Device: cpu | 2 combinations (run share seed): random 0.2 42, random 0.2 43" in out
+    assert "[1/2] random  share 20.0%  seed 42" in out and "[2/2] random  share 20.0%  seed 43" in out
+    assert out.count("| ETA ") == 2 and out.rstrip().endswith("Next: python -m eval.continual_stats")
+
+
 def test_main_filters_by_shares(stream_cfg, monkeypatch):
     stream_cfg["continual"]["train_shares"] = [0.1, 0.2]
     monkeypatch.setattr(continual, "load_config", lambda: stream_cfg)

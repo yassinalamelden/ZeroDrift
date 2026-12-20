@@ -1,6 +1,7 @@
 """WP4: score each block before adapting the old-window detector."""
 import argparse
 import csv
+import time
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ import numpy as np
 import torch
 from sklearn.metrics import roc_auc_score
 from torch.nn import functional as F
+from tqdm import tqdm
 
 from data.dataset import Split, load_split, make_loader
 from data.preprocess import Scaler
@@ -22,6 +24,7 @@ from train import train_lgbm, train_zerodrift
 from train.continual_stream import arrived_blocks, draw_slices, make_blocks, recalibrate
 from train.drift_horizon import test_parts, window_config, window_scaler
 from utils.config import REPO_ROOT, apply_overrides, load_config
+from utils.progress import clock
 from utils.results import log_rows
 from utils.seed import set_seed
 
@@ -156,6 +159,8 @@ class ZeroDriftLearner(Learner):
         grad = torch.amp.GradScaler(self.device, enabled=amp)
         batch = c["finetune_batch_size"]
         self.model.train()
+        steps = c["finetune_epochs"] * -(-len(y) // batch)
+        bar = tqdm(total=steps, desc="fine-tune", unit="batch", leave=False, dynamic_ncols=True)
         for _ in range(c["finetune_epochs"]):
             order = rng.permutation(len(y))
             for start in range(0, len(y), batch):
@@ -170,6 +175,9 @@ class ZeroDriftLearner(Learner):
                 grad.scale(loss).backward()
                 grad.step(optimizer)
                 grad.update()
+                bar.set_postfix(loss=f"{loss.item():.4f}", refresh=False)
+                bar.update()
+        bar.close()
         self.model.eval()
 
 
@@ -246,10 +254,15 @@ def run_stream(cfg: dict, spec: RunSpec, share: float, seed: int, stream: Stream
             labels_used += len(cal) + len(train)
         meta = dict(run=spec.name, share=share, delay=spec.delay, seed=seed, block=f"{first}-{last}",
                     labels_used=labels_used)
-        blocks.append({**meta, **block_row(split.y, scores, threshold)})
+        row = block_row(split.y, scores, threshold)
+        blocks.append({**meta, **row})
+        print(f"  block {first}-{last}  TPR@1%FPR {row['tpr_at_1fpr']:.1%}  FPR {row['fpr']:.2%}  "
+              f"thr {threshold:.3f}  labels {labels_used:,}", flush=True)
         weekly.extend({**meta, **r} for r in week_rows(split.y, split.meta["week"].to_numpy(), scores, threshold))
         if spec.updates or spec.recalibrate:
+            begin = time.time()
             threshold = _update(c, spec, stream, learner, seed, k, training, calibration, threshold, trace)
+            print(f"    update {time.time() - begin:.0f}s", flush=True)
     return blocks, weekly
 
 
@@ -266,7 +279,7 @@ class LgbmLearner(Learner):
         options = {"categorical_feature": train_lgbm.CATEGORICAL, "params": train_lgbm.lgbm_params(cfg)}
         train = lgb.Dataset(X, y, **options).construct()
         val = lgb.Dataset(self.val.X, self.val.y, reference=train, **options).construct()
-        return train_lgbm.fit(cfg, train, val)
+        return train_lgbm.fit(cfg, train, val, leave=False)
 
     def score(self, X_raw: np.ndarray) -> np.ndarray:
         """Predict on raw features, including an empty benign calibration slice."""
@@ -328,7 +341,13 @@ def main() -> None:
     results_dir = REPO_ROOT / cfg["paths"]["results"]
     metadata = {"file_type": cfg["data"]["file_type"], "started": started}
     neural_start = None
-    for spec, share, seed in _combinations(cfg, args):
+    combos = list(_combinations(cfg, args))
+    print(f"Device: {device} | {len(combos)} combinations (run share seed): "
+          + ", ".join(f"{spec.name} {share:g} {seed}" for spec, share, seed in combos), flush=True)
+    begin = time.time()
+    for number, (spec, share, seed) in enumerate(combos, 1):
+        print(f"\n[{number}/{len(combos)}] {spec.name}  share {share:.1%}  seed {seed}", flush=True)
+        combo_begin = time.time()
         if spec.model == "lgbm":
             val = load_split(start, "val")
             learner = LgbmLearner(cfg, base, val)
@@ -346,6 +365,15 @@ def main() -> None:
                 raise SystemExit("Frozen gap exceeds 2 files")
         log_rows(results_dir / "continual_weekly.csv", weekly, **metadata)
         log_rows(results_dir / "continual.csv", blocks, **metadata)
+        after = [r for r in weekly if r["week"] >= 33]
+        if after:
+            print(f"  weeks 33-64 mean: TPR@1%FPR {np.mean([r['tpr_at_1fpr'] for r in after]):.1%}  "
+                  f"FPR {np.mean([r['fpr'] for r in after]):.2%}", flush=True)
+        elapsed = time.time() - begin
+        left = (elapsed / number) * (len(combos) - number)
+        print(f"  done in {clock(time.time() - combo_begin)} | elapsed {clock(elapsed)} | ETA {clock(left)}", flush=True)
+    print(f"\nRows written to {results_dir / 'continual.csv'} and {results_dir / 'continual_weekly.csv'}")
+    print("Next: python -m eval.continual_stats")
 
 
 if __name__ == "__main__":
