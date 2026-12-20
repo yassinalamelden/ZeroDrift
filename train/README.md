@@ -4,8 +4,7 @@
 |---|---|---|
 | `train_lgbm.py` | Nour | LightGBM with the official settings on weeks 1-48 (CPU). `--official` scores the published model, `--rounds 10` checks the speed |
 | `train_zerodrift.py` | Yassin | AdamW, cosine LR, early stop on the average of val TPR at 1% and 0.1% FPR |
-| `train_supcon.py` | Nour | BCE + lambda * SupCon from Yassin's checkpoint |
-| `continual.py` | Nour | Monthly update loop: 5% labels + pseudo-labels + short fine-tune |
+| `continual.py` (planned) | Nour | Monthly update loop: 5% labels + short fine-tune |
 
 ## ZeroDrift
 
