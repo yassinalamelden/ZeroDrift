@@ -23,3 +23,9 @@
 - **Why:** Supply raw profile fields and feature column groups for drift-cause analysis.
 - **Verify:** Four targeted tests passed after RED. Full pytest suite passed all 103 tests.
 - **Next:** Claude to review before shipping.
+
+## 2026-12-20 15:19 · Codex (GPT-6) · Task 6 frozen detector drift
+- **Changed:** Added the drift-cause CLI, eleven tests, config block, evaluation guide and Task 6 report. Generated five local result files and cached the old-window LightGBM.
+- **Why:** Test whether neutralizing the most shifted columns reduces the week-31 false-alarm jump while retaining recall.
+- **Verify:** 114 tests passed. One real run took 157.9 seconds. The top five import columns removed 15.42% of excess FPR, above the 9.86% control cutoff, and improved recall by 2.55 points.
+- **Next:** Controller reviews the partial-cause interpretation and commits the implementation.
