@@ -71,3 +71,9 @@
 - **Why:** Fix the findings of the final review without retraining anything.
 - **Verify:** Targeted tests, then the full suite; eval.continual_stats, eval.drift_cause and eval.plots rerun; four WP4 figures viewed.
 - **Next:** Nour reviews the wording of the drift cause verdict and the main README summary.
+
+## 2026-12-20 21:00 · Claude Code (opus) · Parked review issues fixed before the PR
+- **Changed:** AGENT_LOG.md back to LF line endings; eval/continual_stats.py compare_all docstring now gives the real reason the before period is descriptive only; spec statistics section describes the block-level Holm test (p_block), the 1e-12 noise rule and the before-period rule
+- **Why:** the three minors parked by the final re-review
+- **Verify:** `.venv/Scripts/python -m pytest tests/test_continual_stats.py -q` -> 23 passed; no CR bytes in the committed log
+- **Next:** Nour pushes feat/wp4-continual and opens the PR
