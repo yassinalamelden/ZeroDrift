@@ -225,8 +225,14 @@ points instead of 12.
   4. `random_delay1` vs `random` 2.5%, after, TPR at 1% FPR
   Every other comparison is marked exploratory in `continual_compare.csv` (column `primary`), and the report
   presents it as such.
+- **Holm uses a block-level p-value (`p_block`):** a Wilcoxon signed-rank test on the 8 after-period update-block
+  means (weeks 33-36, ..., 61-64) of the weekly difference. Weeks inside one block are scored by the same model, so
+  a test over weeks would overstate the sample size. With 8 blocks the smallest two-sided p is 2/256 = 0.0078. The
+  weekly Wilcoxon stays in the table as a secondary column (`p_wilcoxon`).
 - A difference is called real only if its interval excludes zero (and, for the primary four, its Holm-adjusted
-  p is below 0.05).
+  `p_block` is below 0.05). Differences of at most 1e-12 count as zero (floating-point noise from averaging
+  identical seeds). Comparisons in the before period (weeks 17-24) are descriptive only and never real: that period
+  has two update blocks, and the first is scored by the same start model in every ZeroDrift arm.
 
 ## Checks that prove the results are right
 
@@ -304,7 +310,7 @@ plot styling within the repo's look, how raw fields are flattened for the FP pro
 - Intervention: neutralize to the weeks 1-12 mean; all 12 groups tested (stage A), then top-k columns inside
   the top group against 20 random k-column sets from that group (stage B).
 - Statistics per week with a non-overlapping block bootstrap with blocks aligned to the 4-week update blocks, so no resampled block straddles two models; periods before = 17-24, after = 33-64;
-  four primary comparisons, Holm-corrected; everything else exploratory.
+  four primary comparisons, Holm-corrected on block-level p-values; everything else exploratory.
 - Checks 2-3 use threshold-free metrics; FPR at the threshold is judged by the calibration check.
 - Before/after windows for the cause analysis: weeks 1-12 vs 31-40.
 - Replay of an equal number of week 1-12 files; fixed 3 epochs; LightGBM one seed.
