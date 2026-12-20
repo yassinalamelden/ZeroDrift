@@ -24,7 +24,7 @@ python -m eval.evaluate my_run --csv baselines    # or zerodrift, ablation
 The official LightGBM models were trained on weeks 1-52, which include our validation weeks. Compare them on the test ROC metrics and `challenge_detection_test_threshold`; their validation-based threshold is not reliable.
 
 - [x] `evaluate.py`
-- [ ] Score the official LightGBM models (`thrember.download_models`) on our splits
+- [x] Score the official LightGBM models on our splits: `python -m train.train_lgbm --official`
 - [ ] `plots.py`: drift chart per week, UMAP/t-SNE embedding map, results table from `results/*.csv`
 
 Handoff: Day 4, evaluate.py + baseline number to beat.

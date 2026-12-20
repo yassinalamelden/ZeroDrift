@@ -23,7 +23,7 @@ for x, y, rows in make_loader(cfg, "train"):
 - The scaler is fitted on the training weeks only: signed log1p, standardize, clip. It is saved as `scaler.npz` next to the arrays and refitted when its settings change.
 
 To do
-- [ ] `python -m scripts.download_data` on .NET first, then Win64 + challenge
+- [x] `python -m scripts.download_data` on .NET, Win64 and the challenge set
 - [x] Keep first-seen dates; split train (weeks 1-48), val (49-52), test (12 weeks, by month), challenge
 - [x] `preprocess.py`: log1p heavy counts, standardize with train stats only, save the scaler
 - [x] `dataset.py`: PyTorch Dataset/DataLoader over memory-mapped arrays

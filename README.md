@@ -5,9 +5,22 @@ Deep Learning course project, CSE Department, E-JUST, December 2026.
 
 > Can a neural network catch malware that every antivirus missed, and keep catching it as malware changes over time?
 
-We train a neural encoder on one year of [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) feature vectors, test it on the following 12 weeks and on the 6,315-sample challenge set, then make it more robust with supervised contrastive learning on malware families and continual updates with a small label budget. The number to beat is the official LightGBM baseline.
+We train a neural network on 48 weeks of [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) feature vectors and test it on 12 later weeks and on the challenge set, malware that no antivirus product detected at first. The model to beat is LightGBM. Continual updates with a small label budget are planned next.
 
 **Safe by design:** we only use pre-extracted numeric features. No binaries are downloaded or executed, and we never download the EMBER2024-capa dataset.
+
+## Results
+
+Test weeks 53-64. Both models are trained on weeks 1-48. The full tables are in [results/](results/), and the model is described in [report/model.md](report/model.md).
+
+| Test metric | .NET: ZeroDrift | .NET: LightGBM | Win64: ZeroDrift | Win64: LightGBM |
+|---|---|---|---|---|
+| TPR at 1% FPR | 0.9094 | **0.9562** | 0.9684 | **0.9808** |
+| TPR at 0.1% FPR | 0.6300 | **0.8442** | 0.8921 | **0.9131** |
+| ROC-AUC | 0.9956 | **0.9979** | 0.9975 | **0.9987** |
+| Challenge malware detected | 0.7407 | **0.8118** | 0.4410 | **0.5258** |
+
+ZeroDrift comes close to LightGBM on Win64 but does not beat it. Neither model shows a steady decline over the 12 test weeks. Each number comes from one run with one seed.
 
 ## Team
 
@@ -20,30 +33,33 @@ We train a neural encoder on one year of [EMBER2024](https://github.com/FutureCo
 ## Repo layout
 
 ```
-configs/config.yaml   all hyperparameters (one file, override by copying)
-utils/                seed.py (fixed seeds), config.py, results.py (metrics -> CSV)
-scripts/              download_data.py (thrember download + vectorize)
+configs/config.yaml   all settings (change one for a single run with --set)
+utils/                fixed seeds, config, metrics to CSV, progress display
+scripts/              download_data.py (download + vectorize)
 data/                 WP1 loader + preprocessing code (zips in data/raw/, arrays in data/processed/, git-ignored)
-models/               WP3 residual MLP encoder, heads, FT-Transformer (stretch)
-train/                training scripts: LightGBM, ZeroDrift, SupCon, continual loop
-eval/                 shared evaluate.py, plots
-app/                  Gradio demo
-report/               report, slides, figures/
+models/               WP3 residual MLP encoder, heads, checkpoints
+train/                training scripts: LightGBM, ZeroDrift
+eval/                 evaluate.py, shared by every model
+app/                  Gradio demo (planned)
+report/               report sections, slides, figures/
 results/              metrics CSVs (tracked) -> report tables
+tests/                run with: python -m pytest
 notebooks/            exploration only; move reusable code into the folders above
 ```
 
 ## Setup
 
-Local (Python 3.10+):
+Local (Python 3.10+, tested with 3.11):
 
 ```bash
 git clone https://github.com/yassinalamelden/ZeroDrift.git
 cd ZeroDrift
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m utils.config          # prints the config and confirms imports work
 ```
+
+On Windows, install the CUDA build of PyTorch first to train on the GPU: see [pytorch.org](https://pytorch.org/get-started/locally/).
 
 Kaggle / Colab (first cell):
 
@@ -61,7 +77,7 @@ GitHub Codespaces also works for editing and quick CPU checks: **Code -> Codespa
 
 ```bash
 python -m scripts.download_data --limit 50   # quick check: 50 rows per week
-python -m scripts.download_data              # full run for data.file_type (Dot_Net first, then Win64)
+python -m scripts.download_data              # full run for data.file_type in config.yaml (Dot_Net or Win64)
 ```
 
 | Subset | Download | Arrays | Train / test rows | Challenge rows |
@@ -73,32 +89,31 @@ The challenge archive (32 MB) has 6,315 files of all types; we keep only those m
 
 Split rule: train weeks 1-48, validate on weeks 49-52, test on the 12 test weeks. Never tune on test or challenge data.
 
+## Train and evaluate
+
+```bash
+python -m train.train_lgbm               # our LightGBM
+python -m train.train_lgbm --official    # score the published LightGBM model
+python -m train.train_zerodrift          # ZeroDrift
+```
+
+Add `--set data.file_type=Win64` to run any of these on Win64. Each one scores the test weeks and the challenge set, and adds a row to `results/`. Details are in [train/README.md](train/README.md).
+
 ## Metrics
 
 Primary: TPR at 1% and 0.1% FPR. Secondary: ROC-AUC, per-week F1, AUT, challenge-set detection rate at the 1% FPR threshold.
 
 ## Working together
 
-- Branch per work package (`wp1-data`, `wp3-model`, ...), open a PR into `main`, one teammate reviews.
+- One branch per task (`feat/wp3-training`, `docs/report-model`, ...), open a PR into `main`, one teammate reviews.
 - Every run loads `configs/config.yaml` through `utils.config.load_config()` so seeds are always fixed.
 - Every run writes its metrics with `utils.results.log_metrics()` into `results/`.
 - Checkpoints and data go to the shared Google Drive / Kaggle datasets, not git.
-
-## Key handoffs
-
-| Day | From -> To | What |
-|---|---|---|
-| 3 | Moamen -> all | Data loader works on .NET |
-| 4 | Moamen -> all | evaluate.py + baseline number to beat |
-| 6 | Yassin -> Nour | Early ZeroDrift checkpoint |
-| 11 | Yassin + Nour -> Moamen | All final models for evaluation |
 
 ## References
 
 - EMBER2024 paper (KDD 2025): https://arxiv.org/abs/2506.05074
 - EMBER2024 dataset: https://huggingface.co/datasets/joyce8/EMBER2024
 - SEED, semi-supervised continual malware detection: https://arxiv.org/abs/2605.24903
-- Drift-Resilient BCE: https://arxiv.org/abs/2308.10821
 - Concept drift detection in malware models: https://arxiv.org/abs/2608.13465
-- FT-Transformer: https://arxiv.org/abs/2106.11959
-- Supervised Contrastive Learning: https://arxiv.org/abs/2004.11362
+- Revisiting Deep Learning Models for Tabular Data (our encoder design): https://arxiv.org/abs/2106.11959
