@@ -22,6 +22,8 @@ Test weeks 53-64. Both models are trained on weeks 1-48. The full tables are in 
 
 ZeroDrift comes close to LightGBM on Win64 but does not beat it. Neither model shows a steady decline over the 12 test weeks. Each number comes from one run with one seed.
 
+Over a longer period they do age. Trained on .NET weeks 1-12 only, both models hold up for about three months, then raise up to 5-6% false alarms instead of 1%. See [how the models age](report/model.md#how-the-models-age-over-a-year).
+
 ## Team
 
 | Member | Role | Work packages |
