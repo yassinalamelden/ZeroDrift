@@ -3,7 +3,7 @@
 | Script | Owner | Notes |
 |---|---|---|
 | `train_lgbm.py` | Nour | LightGBM with the official settings on weeks 1-48 (CPU). `--official` scores the published model, `--rounds 10` checks the speed |
-| `train_zerodrift.py` | Yassin | AdamW, cosine LR, early stop on val TPR@1%FPR |
+| `train_zerodrift.py` | Yassin | AdamW, cosine LR, early stop on the average of val TPR at 1% and 0.1% FPR |
 | `train_supcon.py` | Nour | BCE + lambda * SupCon from Yassin's checkpoint |
 | `continual.py` | Nour | Monthly update loop: 5% labels + pseudo-labels + short fine-tune |
 
@@ -14,6 +14,7 @@ python -m train.train_zerodrift --tune --run lr3 --set train.lr=0.0003   # compa
 python -m train.train_zerodrift                                          # final run, also scores test and challenge
 ```
 
+- Both training scripts use the .NET files by default. Add `--set data.file_type=Win64` for Win64.
 - `--set` changes any existing setting for one run. `--tune` never reads test or challenge data.
 - The run keeps the epoch with the best average of validation TPR at 1% and 0.1% FPR, and stops when it no longer improves.
 - The checkpoint `checkpoints/<file_type>/<run>.pt` holds the weights, settings, scaler and threshold:
