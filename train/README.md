@@ -7,4 +7,23 @@
 | `train_supcon.py` | Nour | BCE + lambda * SupCon from Yassin's checkpoint |
 | `continual.py` | Nour | Monthly update loop: 5% labels + pseudo-labels + short fine-tune |
 
+## ZeroDrift
+
+```bash
+python -m train.train_zerodrift --tune --run lr3 --set train.lr=0.0003   # compare settings, validation only
+python -m train.train_zerodrift                                          # final run, also scores test and challenge
+```
+
+- `--set` changes any existing setting for one run. `--tune` never reads test or challenge data.
+- The run keeps the epoch with the best average of validation TPR at 1% and 0.1% FPR, and stops when it no longer improves.
+- The checkpoint `checkpoints/<file_type>/<run>.pt` holds the weights, settings, scaler and threshold:
+
+```python
+from models.checkpoint import checkpoint_path, load_checkpoint
+
+model, scaler, ckpt = load_checkpoint(checkpoint_path(cfg, "zerodrift"), device="cuda")
+logit, z = model(x)                       # x from make_loader(cfg, split, scaler)
+flagged = logit > ckpt["threshold"]       # the threshold is a logit, not a probability
+```
+
 Every script starts with `cfg = load_config()` (seeds are set there) and ends with `log_metrics(...)` into `results/`.

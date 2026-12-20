@@ -1,3 +1,3 @@
 # results/
 
-One CSV per experiment family (e.g. `baselines.csv`, `zerodrift.csv`, `ablation.csv`), written by `eval/evaluate.py`. `weekly/<file_type>/<run>.csv` holds the per-week metrics for the drift chart. The CSVs are small and tracked in git so report tables rebuild from them. Raw scores in `scores/` are git-ignored.
+One CSV per experiment family (e.g. `baselines.csv`, `zerodrift.csv`, `ablation.csv`), written by `eval/evaluate.py`. `weekly/<file_type>/<run>.csv` holds the per-week metrics for the drift chart. `history/<file_type>/<run>.csv` holds the training curves, and `tuning.csv` compares settings on validation only. Its first seven rows (2026-12-20) show the epoch with the best TPR at 1% FPR; the rule then changed to the average of TPR at 1% and 0.1% FPR. The curves in `history/` hold every epoch, so both rules can be compared. The CSVs are small and tracked in git so report tables rebuild from them. Raw scores in `scores/` are git-ignored.

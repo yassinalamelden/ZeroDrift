@@ -1,0 +1,2 @@
+timestamp,run,file_type,val_tpr_at_1fpr,val_tpr_at_01fpr,test_tpr_at_1fpr,test_tpr_at_01fpr,test_roc_auc,threshold,test_tpr,test_fpr,test_f1,aut_f1,aut_tpr_at_1fpr,challenge_detection,challenge_detection_test_threshold
+2026-12-20T02:47:50,zerodrift,Dot_Net,0.9358,0.794,0.9094,0.6299666666666667,0.9955995899130861,1.7069069147109985,0.9315666666666667,0.014122124661970421,0.9575809491176974,0.9573342501409385,0.9086363636363636,0.7406513872135102,0.7044632086851629
