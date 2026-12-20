@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZeroDrift: can it catch malware every antivirus missed?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="layout">
+  <nav class="side" aria-label="Sections">
+    <div class="brand">ZeroDrift</div>
+    <button class="tab active" data-tab="demo">Live demo</button>
+    <button class="tab" data-tab="results">Results</button>
+    <button class="tab" data-tab="drift">Drift over a year</button>
+    <button class="tab" data-tab="challenge">Challenge set</button>
+    <button class="tab" data-tab="about">About the project</button>
+    <div class="side-foot">Yassin · Nour · Moamen<br>E-JUST Deep Learning, December 2026<br>Feature vectors only: no program is opened or run.</div>
+  </nav>
+
+  <main class="main">
+    <!-- LIVE DEMO -->
+    <section id="tab-demo" class="panel">
+      <header class="page-head">
+        <h1>Can it catch malware that every antivirus missed?</h1>
+        <p class="muted" id="model-line">Loading the model…</p>
+      </header>
+
+      <div class="stories" id="stories" aria-label="Example files"></div>
+
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="Files">
+          <button class="seg-btn active" data-split="challenge">Challenge</button>
+          <button class="seg-btn" data-split="test">Test weeks</button>
+        </div>
+        <button class="chip-btn miss" data-kind="missed malware">Random miss <kbd>M</kbd></button>
+        <button class="chip-btn catch" data-kind="caught malware">Random catch <kbd>C</kbd></button>
+        <button class="chip-btn alarm" data-kind="false alarms">False alarm <kbd>F</kbd></button>
+        <button class="chip-btn" data-kind="any file">Any file <kbd>R</kbd></button>
+        <form id="search-form" class="search" role="search">
+          <label for="search" class="sr-only">Search a sha256 or a family</label>
+          <input id="search" placeholder="Search sha256 or family" autocomplete="off">
+          <div id="search-results" class="search-results" hidden></div>
+        </form>
+      </div>
+
+      <div class="grid">
+        <div class="card verdict" id="verdict">
+          <p class="muted">Pick an example above, or press <kbd>M</kbd> for a file the model misses.</p>
+        </div>
+        <div class="col">
+          <div class="card" id="compare-card">
+            <div class="card-title">Both models on this file</div>
+            <div class="compare" id="compare"><p class="muted">No file yet.</p></div>
+          </div>
+          <div class="card">
+            <label class="card-title" for="whatif">What if we allow more false alarms?</label>
+            <input id="whatif" type="range" min="0" max="100" value="50" step="1">
+            <div class="row-between"><span>False alarms: <b id="wi-fpr">1%</b></span><span>Challenge caught: <b id="wi-ch">–</b></span></div>
+            <div class="muted small" id="wi-more"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="card map-card">
+          <div class="row-between wrap">
+            <div class="card-title">Embedding map <span class="muted small">scroll to zoom, drag to pan, click a test or challenge dot to open it</span></div>
+            <div class="layers" role="group" aria-label="Map layers">
+              <button class="layer active" data-layer="label">Clean vs malware</button>
+              <button class="layer" data-layer="family">Families</button>
+              <button class="layer" data-layer="challenge">Challenge caught / missed</button>
+            </div>
+          </div>
+          <div class="map-wrap">
+            <canvas id="map" aria-label="UMAP map of the embedding; the selected file is a star" role="img"></canvas>
+            <div id="tip" class="tip" hidden></div>
+            <button id="map-reset" class="map-reset">Reset view</button>
+          </div>
+          <div id="legend" class="legend"></div>
+        </div>
+        <div class="card">
+          <div class="card-title">Most similar training files</div>
+          <div id="neighbours" class="neighbours"><p class="muted">No file yet.</p></div>
+        </div>
+      </div>
+
+      <details class="card paste">
+        <summary class="card-title">Paste an EMBER2024 feature record instead</summary>
+        <textarea id="record" rows="8" placeholder="One JSON line of the EMBER2024 dataset"></textarea>
+        <div class="row-gap"><button id="record-go" class="primary">Score it</button></div>
+      </details>
+    </section>
+
+    <!-- RESULTS -->
+    <section id="tab-results" class="panel" hidden>
+      <header class="page-head"><h1>Results on the test weeks</h1>
+        <p class="muted">Both models are trained on weeks 1-48 and tested on weeks 53-64. The better value of each pair is in bold.</p></header>
+      <div class="card"><div class="table-wrap"><table id="results-table"></table></div></div>
+      <figure class="card fig"><img src="/figures/main_results.png" alt="Bar chart of the main test results for both models and file types"><figcaption>Malware caught in the test weeks and in the challenge set.</figcaption></figure>
+      <figure class="card fig"><img src="/figures/weekly_results.png" alt="Line chart of TPR at 1% FPR in each test week"><figcaption>Malware caught at 1% false alarms, week by week.</figcaption></figure>
+    </section>
+
+    <!-- DRIFT -->
+    <section id="tab-drift" class="panel" hidden>
+      <header class="page-head"><h1>How the models age over a year</h1>
+        <p class="muted">Trained on .NET weeks 1-12 only, both models hold up for about three months. Then false alarms rise from about 1.6% to 5-6%, while they still catch most malware.</p></header>
+      <figure class="card fig"><img src="/figures/drift_year.png" alt="Line charts of malware caught and clean files flagged over weeks 17-64"><figcaption>Solid lines: trained on weeks 1-12. Dotted: trained on weeks 37-48.</figcaption></figure>
+      <figure class="card fig"><img src="/figures/data_overview.png" alt="Family labels per week and the most common families"><figcaption>The mix of malware families changes between the training and test weeks.</figcaption></figure>
+    </section>
+
+    <!-- CHALLENGE -->
+    <section id="tab-challenge" class="panel" hidden>
+      <header class="page-head"><h1>The challenge set</h1>
+        <p class="muted" id="challenge-line">Malware that no antivirus product detected when it was first scanned.</p></header>
+      <figure class="card fig"><img src="/figures/challenge_groups.png" alt="Detection rate by antivirus detections today, family, signature and period"><figcaption>Which challenge files are caught, by group.</figcaption></figure>
+      <figure class="card fig"><img src="/figures/challenge_threshold.png" alt="Detection as more false alarms are allowed"><figcaption>Allowing more false alarms catches more, at a price.</figcaption></figure>
+      <figure class="card fig"><img src="/figures/embedding_map.png" alt="UMAP map panels per family and for the challenge files"><figcaption>Missed challenge files land among clean training files.</figcaption></figure>
+    </section>
+
+    <!-- ABOUT -->
+    <section id="tab-about" class="panel" hidden>
+      <header class="page-head"><h1>About ZeroDrift</h1></header>
+      <div class="card prose">
+        <p>Antivirus products use machine learning to decide whether a program is malware. Those models age as malware changes (concept drift), and some malware is built to slip past them. We trained ZeroDrift, a residual neural network, on 48 weeks of EMBER2024 and tested it on 12 later weeks and on the challenge set, against LightGBM.</p>
+        <p><b>Safe by design.</b> EMBER2024 gives 2,568 numbers already extracted from each file. We never download or run a program, and this page accepts feature records only.</p>
+        <p><b>Team.</b> Yassin Mahmoud Alam Elden (lead, model), Nour Atef (baselines, robustness), Moamen Fouad (data, evaluation, demo). Deep Learning course, CSE Department, E-JUST, December 2026.</p>
+        <p><b>Links.</b> <a href="https://github.com/yassinalamelden/ZeroDrift">Code on GitHub</a> · <a href="https://arxiv.org/abs/2506.05074">EMBER2024 paper</a> · <a href="https://huggingface.co/datasets/joyce8/EMBER2024">EMBER2024 dataset</a> · <a href="/api/docs">API of this page</a></p>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
