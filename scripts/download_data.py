@@ -4,6 +4,7 @@ Safety: this pulls feature JSONL only. Never download the separate EMBER2024-cap
 
     python -m scripts.download_data              # full run, uses configs/config.yaml
     python -m scripts.download_data --limit 50   # 50 rows per week, for a quick check
+    python -m scripts.download_data --set data.file_type=Win64
 
 Output, in data/processed/<file_type>/ (or <file_type>_sample/ with --limit):
     X_{train,test,challenge}.npy         raw float32 features, shape (rows, 2568)
@@ -14,6 +15,7 @@ Finished weeks are kept in parts/ until the split is complete, so a stopped run 
 """
 import argparse
 import json
+import multiprocessing
 import os
 import shutil
 import zipfile
@@ -30,7 +32,7 @@ import numpy as np
 import polars as pl
 from tqdm import tqdm
 
-from utils.config import REPO_ROOT, load_config
+from utils.config import REPO_ROOT, apply_overrides, load_config
 
 REPO_ID = "joyce8/EMBER2024"
 FILE_TYPES = ("Win32", "Win64", "Dot_Net")
@@ -146,7 +148,8 @@ def build_split(zip_path: Path, split: str, out_dir: Path, file_type: str, worke
         members = sorted(n for n in zf.namelist() if n.endswith(".jsonl"))
     parts_dir = out_dir / "parts" / split
     parts_dir.mkdir(parents=True, exist_ok=True)
-    with ProcessPoolExecutor(workers) as pool:
+    # spawn, not fork: a forked worker can hang on locks that Polars threads hold in the parent (Linux, Kaggle, Colab).
+    with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
         jobs = [pool.submit(vectorize_week, zip_path, m, parts_dir, file_type, limit) for m in members]
         for job in tqdm(as_completed(jobs), total=len(jobs), desc=split, unit="week"):
             job.result()
@@ -173,11 +176,12 @@ def check_split(split: str, out_dir: Path, weeks: tuple[int, int]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Download and vectorize EMBER2024")
     parser.add_argument("--limit", type=int, help="rows per week; writes to a separate <file_type>_sample folder")
+    parser.add_argument("--set", nargs="+", default=[], metavar="KEY=VALUE", help="change settings, e.g. data.file_type=Win64")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be at least 1")
 
-    cfg = load_config()
+    cfg = apply_overrides(load_config(), args.set)
     data = cfg["data"]
     file_type = data["file_type"]
     if file_type not in FILE_TYPES:
