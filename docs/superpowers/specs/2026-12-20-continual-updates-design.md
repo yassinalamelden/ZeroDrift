@@ -121,7 +121,7 @@ authenticode 8, pefilewarnings 88. The code builds the column ranges from thremb
 ### Outputs
 
 `results/drift_cause/` with `fp_profile.csv` (step 1), `group_shift.csv` (steps 2-4, one row per group),
-`intervention.csv` (step 5 and its controls); `report/figures/drift_cause.png` (group shift and intervention
+`intervention_groups.csv` (step 5, stage A) and `intervention_columns.csv` (stage B and its controls); `report/figures/drift_cause.png` (group shift and intervention
 bars); a short `results/drift_cause/findings.md` with the numbers that back each claim.
 
 CLI: `python -m eval.drift_cause` (weeks from config: `drift_cause.before: [1, 12]`, `after: [31, 40]`).
@@ -257,9 +257,9 @@ points instead of 12.
 
 ## Outputs
 
-- `results/continual.csv` (one row per run, share, delay, seed and block), `results/continual_summary.csv`
-  (the WP4 table), `results/continual_compare.csv` (paired comparisons),
-  `results/weekly/Dot_Net/continual_<run>_s<seed>.csv`.
+- `results/continual_weekly.csv` (one row per run, share, delay, seed and week), `results/continual.csv`
+  (one row per block, and the completion marker of a run), `results/continual_summary.csv`
+  (the WP4 table), `results/continual_compare.csv` (paired comparisons), `results/continual_checks.csv`.
 - Figures via `eval/plots.py` (`draw_all`): `continual.png` (malware caught at 1% FPR and clean files flagged,
   weeks 17-64, one line per main run), `label_budget.png` (post-shock FPR and TPR vs total labels per block,
   random vs uncertainty, with intervals), `calibration.png` (realized FPR vs target per block), plus Part 1's
