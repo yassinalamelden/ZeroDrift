@@ -5,7 +5,7 @@ Deep Learning course project, CSE Department, E-JUST, December 2026.
 
 > Can a neural network catch malware that every antivirus missed, and keep catching it as malware changes over time?
 
-We train a neural network on 48 weeks of [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) feature vectors and test it on 12 later weeks and on the challenge set, malware that no antivirus product detected at first. The model to beat is LightGBM. Continual updates with a small label budget are planned next.
+We train a neural network on 48 weeks of [EMBER2024](https://github.com/FutureComputing4AI/EMBER2024) feature vectors and test it on 12 later weeks and on the challenge set, malware that no antivirus product detected at first. The model to beat is LightGBM. After the week 31 shock, updating on a random 2.5% training slice of each 4-week block (plus a calibration slice) catches 2.9 more points of malware at 1% FPR than the frozen model (95% CI 1.9 to 4.0, weeks 33-64). Clean-file false alarms fall from 5.0% (frozen) to 1.3% (random updates), but re-setting the threshold alone already gives 1.5%, so most of that drop is recalibration, not learning. Uncertainty sampling and a one-block label delay do not clearly matter once the four primary tests are adjusted together (Holm over 4-week block tests). A drift-cause test on the old detector finds a partial in-sample lead: neutralizing five import columns removes 15% of the false-alarm jump. See `results/continual_summary.csv` and `results/drift_cause/findings.md`.
 
 **Safe by design:** we only use pre-extracted numeric features. No binaries are downloaded or executed, and we never download the EMBER2024-capa dataset.
 
