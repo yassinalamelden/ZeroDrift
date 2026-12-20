@@ -29,3 +29,9 @@
 - **Why:** Test whether neutralizing the most shifted columns reduces the week-31 false-alarm jump while retaining recall.
 - **Verify:** 114 tests passed. One real run took 157.9 seconds. The top five import columns removed 15.42% of excess FPR, above the 9.86% control cutoff, and improved recall by 2.55 points.
 - **Next:** Controller reviews the partial-cause interpretation and commits the implementation.
+
+## 2026-12-20 15:28 · Codex (GPT-6) · Task 6 review round 1
+- **Changed:** Revised the profile count floor and generated findings, added cutoff and reporting tests, updated the eval README and appended the fix report.
+- **Why:** Quantify the partial intervention effect, show control and ranking agreement, and explain missing file-property rows.
+- **Verify:** 19 focused tests and 122 full-suite tests passed. One CUDA run took 109.2 seconds and reported 15.4% of the jump removed at k=5.
+- **Next:** Controller reviews the fix and the same-week selection caveat.
