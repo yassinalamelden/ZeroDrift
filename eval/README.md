@@ -25,6 +25,8 @@ The official LightGBM models were trained on weeks 1-52, which include our valid
 
 - [x] `evaluate.py`
 - [x] Score the official LightGBM models on our splits: `python -m train.train_lgbm --official`
-- [ ] `plots.py`: drift chart per week, UMAP/t-SNE embedding map, results table from `results/*.csv`
+- [x] `plots.py`: every figure of the report, from the CSVs: `python -m eval.plots`
+- [ ] UMAP/t-SNE embedding map, added to `plots.py`
+- [ ] Error analysis of the missed challenge files
 
 Handoff: Day 4, evaluate.py + baseline number to beat.
