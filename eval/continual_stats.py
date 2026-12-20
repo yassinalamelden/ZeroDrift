@@ -4,7 +4,11 @@ First average each week's scores across seeds. Subtract the two runs week by
 week so easy and difficult weeks are paired. We use a non-overlapping block bootstrap with blocks aligned to the
 4-week update blocks, so no resampled block straddles two models.
 Wilcoxon ranks weekly differences and does not account for this dependence.
-Holm adjusts the primary p-values for testing several claims together.
+Holm adjusts the primary p-values for testing several claims together. It uses
+`p_block`, a Wilcoxon test on the 4-week block means, because weekly differences
+inside a block share one model and are not independent. `p_wilcoxon` on single
+weeks is kept as a secondary column. Differences of at most 1e-12 count as zero,
+so float noise cannot create a "real" effect.
 """
 import json
 from math import sqrt
@@ -20,6 +24,9 @@ Key = tuple[str, float, int]
 GROUP = ["run", "share", "delay"]
 FROZEN = ("frozen", 0.0, 0)
 RANDOM = ("random", 0.025, 0)
+THRESHOLD_ONLY = ("threshold_only", 0.0, 0)
+EPS = 1e-12  # differences at or below this are float noise, not effects
+BLOCK = 4  # weeks per model-update block
 ALL_LABELS = ("all_labels", 0.975, 0)
 TPR = "tpr_at_1fpr"
 PRIMARY: list[tuple[Key, Key, str, str]] = [
@@ -41,13 +48,25 @@ def wilson_interval(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 
-def latest_runs(rows: pl.DataFrame, blocks: pl.DataFrame | None = None) -> pl.DataFrame:
-    """Use a block row as the completion marker before selecting each seed's latest run."""
-    group = [*GROUP, "seed"]
+def latest_runs(rows: pl.DataFrame, blocks: pl.DataFrame | None = None,
+                file_type: str | None = None) -> pl.DataFrame:
+    """Use a block row as the completion marker before selecting each seed's latest run.
+
+    A rerun on another file type (for example Win64) must not replace the rows of
+    the study's file type, so the newest run is chosen within each file type.
+    `file_type` keeps only that file type; tests without the column skip this.
+    """
+    has_type = "file_type" in rows.columns
+    if file_type is not None and has_type:
+        rows = rows.filter(pl.col("file_type") == file_type)
+    group = [*GROUP, "seed", *(["file_type"] if has_type else [])]
     rows = rows.with_columns(pl.col("share").round(6))
     if blocks is not None:
         blocks = blocks.with_columns(pl.col("share").round(6))
-        rows = rows.join(blocks, on=[*group, "started"], how="semi")
+        keys = [*group, "started"]
+        if has_type and "file_type" not in blocks.columns:
+            keys.remove("file_type")
+        rows = rows.join(blocks.select(keys).unique(), on=keys, how="semi")
     return rows.filter(pl.col("started") == pl.col("started").max().over(group))
 
 
@@ -104,11 +123,27 @@ def _diff(means, a, b, metric, period):
     return _series(means[a], metric, bounds) - _series(means[b], metric, bounds)
 
 
+def _zero_noise(values):
+    """Set float noise to exactly zero so it cannot change a rank test."""
+    values = np.array(values, dtype=float)
+    values[np.abs(values) <= EPS] = 0.0
+    return values
+
+
+def _wilcoxon_p(values):
+    values = _zero_noise(values)
+    return float(wilcoxon(values).pvalue) if np.any(values) else 1.0
+
+
 def _comparison(diff):
     low, high = block_bootstrap(diff)
-    p = wilcoxon(diff).pvalue if np.any(diff) else 1.0
+    blocks = diff.reshape(-1, BLOCK).mean(axis=1)
     return dict(diff=float(diff.mean()), ci_low=low, ci_high=high,
-                p_wilcoxon=float(p), weeks=len(diff))
+                p_wilcoxon=_wilcoxon_p(diff), p_block=_wilcoxon_p(blocks), weeks=len(diff))
+
+
+def _excludes_zero(stats):
+    return bool(stats["ci_low"] > EPS or stats["ci_high"] < -EPS)
 
 
 def compare(weekly: pl.DataFrame, a: Key, b: Key, metric: str, period: str) -> dict:
@@ -139,6 +174,8 @@ def _exploratory_pairs(keys):
         run, share, delay = key
         if key != FROZEN:
             yield key, FROZEN
+        if key not in (FROZEN, THRESHOLD_ONLY):
+            yield key, THRESHOLD_ONLY  # updating arms against recalibration alone
         if run == "uncertainty":
             yield key, ("random", share, delay)
         if run.endswith("_delay1"):
@@ -153,7 +190,12 @@ def _name(key):
 
 
 def compare_all(weekly: pl.DataFrame) -> pl.DataFrame:
-    """Adjust the available primary tests together and list each contrast once."""
+    """Adjust the available primary tests together and list each contrast once.
+
+    `real` needs a bootstrap interval that excludes zero. Primary rows also need a
+    Holm-adjusted `p_block` below 0.05. The before period is descriptive only: every
+    arm scores weeks 17-20 with the same start model, so `real` is always False there.
+    """
     means = _means(weekly)
     primary = [item for item in PRIMARY if item[0] in means and item[1] in means]
     exploratory = [(a, b, metric, period) for a, b in _exploratory_pairs(means)
@@ -164,13 +206,14 @@ def compare_all(weekly: pl.DataFrame) -> pl.DataFrame:
         stats = _comparison(_diff(means, a, b, metric, period))
         rows.append(dict(a=_name(a), b=_name(b), metric=metric, period=period, **stats,
                          primary=(a, b, metric, period) in PRIMARY, p_holm=None,
-                         real=stats["ci_low"] > 0 or stats["ci_high"] < 0))
-    for row, p in zip(rows, holm([r["p_wilcoxon"] for r in rows if r["primary"]])):
+                         real=period != "before" and _excludes_zero(stats)))
+    primary_rows = [row for row in rows if row["primary"]]
+    for row, p in zip(primary_rows, holm([row["p_block"] for row in primary_rows])):
         row.update(p_holm=p, real=row["real"] and p < 0.05)
     return pl.DataFrame(rows, schema=dict(a=pl.String, b=pl.String, metric=pl.String,
                         period=pl.String, diff=pl.Float64, ci_low=pl.Float64, ci_high=pl.Float64,
-                        p_wilcoxon=pl.Float64, weeks=pl.Int64, primary=pl.Boolean,
-                        p_holm=pl.Float64, real=pl.Boolean))
+                        p_wilcoxon=pl.Float64, p_block=pl.Float64, weeks=pl.Int64,
+                        primary=pl.Boolean, p_holm=pl.Float64, real=pl.Boolean))
 
 
 def _check(number, passed, **detail):
@@ -200,8 +243,19 @@ def _effect_checks(means):
 
 
 def _calibration(weekly, key):
-    """Each seed-week has its own deployed threshold and Wilson interval."""
+    """Each seed-week has its own deployed threshold and Wilson interval.
+
+    `coverage` counts how often the Wilson interval contains 1% over all weeks.
+    `fpr_std` is the standard deviation of weekly realized FPR over weeks 33-64,
+    computed per seed and then averaged over seeds, so seed-to-seed differences in
+    level do not inflate it. The result rows do not store the weekly clean-file
+    count, so the binomial spread is left out; 0.0045 is the reference floor.
+    """
     rows = _select(weekly, key)
+    start, end = PERIODS["after"]
+    after = rows.filter(pl.col("week").is_between(start, end))
+    # Spread of the weekly realized FPR within a seed, averaged over seeds.
+    fpr_std = after.group_by("seed").agg(pl.col("fpr").std()).select(pl.col("fpr").mean()).item()
     if {"fpr_low", "fpr_high"} <= set(rows.columns):
         hits = rows.select(pl.lit(0.01).is_between("fpr_low", "fpr_high").mean()).item()
     else:
@@ -209,7 +263,7 @@ def _calibration(weekly, key):
         bounds = [wilson_interval(round(fpr * 2500), 2500) for fpr in rows["fpr"]]
         hits = np.mean([low <= 0.01 <= high for low, high in bounds])
     return _check(5, None, run=key[0], share=key[1], delay=key[2], coverage=hits,
-                  fpr_std=rows["fpr"].std(), noise_floor=0.0045)
+                  fpr_std=fpr_std, noise_floor=0.0045)
 
 
 def _reference_checks(means, results, file_type):
@@ -259,7 +313,10 @@ def main():
     weekly = pl.read_csv(results / "continual_weekly.csv",
                          schema_overrides={metric: pl.Float64 for metric in METRICS})
     blocks = results / "continual.csv"
-    weekly = latest_runs(weekly, pl.read_csv(blocks) if blocks.exists() else weekly.clear())
+    from utils.config import load_config
+    file_type = load_config(seed=False)["data"]["file_type"]
+    weekly = latest_runs(weekly, pl.read_csv(blocks) if blocks.exists() else weekly.clear(),
+                         file_type)
     _validate_metrics(weekly)
     comparisons = compare_all(weekly)
     checks = run_checks(weekly, results)

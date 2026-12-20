@@ -13,7 +13,7 @@ FROZEN = ("frozen", 0.0, 0)
 RANDOM = ("random", 0.025, 0)
 KEYS = [FROZEN, RANDOM, ("random", 0.10, 0), ("all_labels", 0.975, 0),
         ("uncertainty", 0.025, 0), ("random_delay1", 0.025, 1),
-        ("uncertainty_delay1", 0.025, 1), ("threshold_only", 0.025, 0),
+        ("uncertainty_delay1", 0.025, 1), ("threshold_only", 0.0, 0),
         ("shuffled_labels", 0.025, 0), ("lgbm_random", 0.025, 0)]
 
 
@@ -73,7 +73,59 @@ def test_compare_detects_a_real_gain(weekly):
 
 def test_compare_identical_runs(weekly):
     result = compare(weekly, RANDOM, FROZEN, "f1", "before")
-    assert result == dict(diff=0, ci_low=0, ci_high=0, p_wilcoxon=1, weeks=8)
+    assert result == dict(diff=0, ci_low=0, ci_high=0, p_wilcoxon=1, p_block=1, weeks=8)
+
+
+def test_float_noise_is_not_an_effect(weekly):
+    noisy = weekly.with_columns(pl.when((pl.col("run") == "random") & (pl.col("week") % 2 == 0))
+                                .then(pl.col("tpr_at_1fpr") + 1e-17).otherwise(pl.col("tpr_at_1fpr"))
+                                .alias("tpr_at_1fpr"))
+    result = compare(noisy, RANDOM, FROZEN, "tpr_at_1fpr", "after")
+    assert result["p_wilcoxon"] == result["p_block"] == 1.0
+    row = compare_all(noisy).filter(a="random/0.025/0", b="frozen/0/0", metric="tpr_at_1fpr",
+                                    period="after")
+    assert not row["real"].item() and row["p_holm"].item() == 1.0
+
+
+def test_before_period_is_never_real(weekly):
+    data = weekly.with_columns(pl.when((pl.col("run") == "random") & (pl.col("week") < 25))
+                               .then(pl.col("tpr_at_1fpr") + 0.1).otherwise(pl.col("tpr_at_1fpr"))
+                               .alias("tpr_at_1fpr"))
+    rows = compare_all(data).filter(metric="tpr_at_1fpr", period="before",
+                                    a="random/0.025/0", b="frozen/0/0")
+    assert rows["ci_low"].item() > 0.09 and not rows["real"].item()
+
+
+def test_block_p_uses_four_week_means():
+    from eval.continual_stats import _comparison
+    diff = np.repeat([1.0, 2, 3, 4, 5, 6, 7, 8], 4) + np.tile([-.1, .1, -.1, .1], 8)
+    result = _comparison(diff)
+    assert result["p_block"] == pytest.approx(2 / 256)  # eight positive block means
+    assert result["p_wilcoxon"] < result["p_block"]  # 32 weeks look more significant
+
+
+def test_holm_uses_block_p(weekly):
+    data = change_gain(weekly, 0.05 + 0.001 * (((pl.col("week") - 33) // 4) % 2))
+    rows = compare_all(data).filter(primary=True)
+    first = rows.row(0, named=True)
+    assert first["p_holm"] == pytest.approx(min(1, first["p_block"] * 4))
+    assert first["p_holm"] > first["p_wilcoxon"] * 4
+
+
+def test_updating_arms_are_compared_with_threshold_only(weekly):
+    rows = compare_all(weekly).filter(b="threshold_only/0/0", period="after")
+    assert set(rows["metric"]) == {"tpr_at_1fpr", "fpr"}
+    assert {"random/0.025/0", "random_delay1/0.025/1", "shuffled_labels/0.025/0",
+            "lgbm_random/0.025/0", "all_labels/0.975/0"} <= set(rows["a"])
+    assert "frozen/0/0" not in set(rows["a"])
+
+
+def test_other_file_type_rerun_does_not_replace_rows(weekly):
+    win = weekly.filter(run="random", seed=42).with_columns(
+        pl.lit("Win64").alias("file_type"), pl.lit("2026-12-09").alias("started"))
+    both = latest_runs(pl.concat([weekly, win]))
+    assert both.filter(file_type="Dot_Net").height == weekly.height
+    assert latest_runs(pl.concat([weekly, win]), file_type="Dot_Net").height == weekly.height
 
 
 def test_holm_known_values():
@@ -85,7 +137,7 @@ def test_compare_all_has_four_primary_rows(weekly):
     assert rows["primary"].sum() == 4
     assert (rows["p_holm"].is_not_null() == rows["primary"]).all()
     assert not rows["real"].any()
-    assert rows.height == 4 * (len(KEYS) - 1 + 5)
+    assert rows.height == 4 * (len(KEYS) - 1 + 5 + 8)
 
 
 def reference(results):
@@ -140,7 +192,7 @@ def test_calibration_uses_observed_wilson_limits(weekly, tmp_path):
     checks = run_checks(random, tmp_path)
     calibration = json.loads(checks.filter(check=5)["detail"].item())
     assert calibration["coverage"] == 0.5
-    assert calibration["fpr_std"] == pytest.approx(0.01 * np.sqrt(96 / 95))
+    assert calibration["fpr_std"] == pytest.approx(0.01 * np.sqrt(32 / 31))
 
 
 def test_cli_replaces_partial_results_with_completed_runs(weekly, tmp_path, monkeypatch, capsys):
