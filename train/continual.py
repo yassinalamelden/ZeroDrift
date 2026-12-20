@@ -22,7 +22,7 @@ from train import train_lgbm, train_zerodrift
 from train.continual_stream import arrived_blocks, draw_slices, make_blocks, recalibrate
 from train.drift_horizon import test_parts, window_config, window_scaler
 from utils.config import REPO_ROOT, apply_overrides, load_config
-from utils.results import log_metrics
+from utils.results import log_rows
 from utils.seed import set_seed
 
 
@@ -299,14 +299,6 @@ def check_frozen(cfg: dict, week_rows: list[dict]) -> int:
     return largest
 
 
-def _write_rows(cfg, rows, filename, started):
-    """Append each result with the timestamp shared by this invocation."""
-    path = REPO_ROOT / cfg["paths"]["results"] / filename
-    for row in rows:
-        log_metrics(path, row["run"], row, file_type=cfg["data"]["file_type"], started=started,
-                    share=row["share"], delay=row["delay"], seed=row["seed"])
-
-
 def _combinations(cfg, args):
     """Yield each selected arm with its eligible training shares and seeds."""
     seeds = args.seeds or cfg["continual"]["seeds"]
@@ -333,6 +325,8 @@ def main() -> None:
     stream = load_stream(cfg)
     start = start_config(cfg)
     base = load_split(start, "train")
+    results_dir = REPO_ROOT / cfg["paths"]["results"]
+    metadata = {"file_type": cfg["data"]["file_type"], "started": started}
     neural_start = None
     for spec, share, seed in _combinations(cfg, args):
         if spec.model == "lgbm":
@@ -350,8 +344,8 @@ def main() -> None:
             print(f"check_frozen: largest gap = {gap} files")
             if gap > 2:
                 raise SystemExit("Frozen gap exceeds 2 files")
-        _write_rows(cfg, blocks, "continual.csv", started)
-        _write_rows(cfg, weekly, "continual_weekly.csv", started)
+        log_rows(results_dir / "continual_weekly.csv", weekly, **metadata)
+        log_rows(results_dir / "continual.csv", blocks, **metadata)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from train import continual, train_zerodrift
 from train.continual import (RUNS, Stream, ZeroDriftLearner, load_start_model, load_stream, predict_array,
                              run_stream, start_config, week_rows)
 from train.continual_stream import draw_slices
+from utils import results
 
 
 @pytest.fixture
@@ -161,7 +162,17 @@ def test_main_writes_block_and_weekly_rows(stream_cfg, study, monkeypatch, tmp_p
     monkeypatch.setattr(continual.torch.cuda, "is_available", lambda: False)
     stream_cfg["continual"]["seeds"] = [7, 8]
     monkeypatch.setattr("sys.argv", ["continual", "--runs", "frozen", "random", "--seeds", "42"])
+    writes = []
+    replace = results.os.replace
+
+    def record_replace(src, dst):
+        if Path(dst).parent == tmp_path / "results":
+            writes.append(Path(dst).name)
+        replace(src, dst)
+
+    monkeypatch.setattr(results.os, "replace", record_replace)
     continual.main()
+    assert writes == ["continual_weekly.csv", "continual.csv"] * 2
     started = set()
     for filename, count in [("continual.csv", 12), ("continual_weekly.csv", 48)]:
         rows = read_rows(tmp_path / "results" / filename)
@@ -190,3 +201,19 @@ def test_check_frozen_counts_files(stream_cfg, study):
     assert continual.check_frozen(stream_cfg, weekly) == 0
     weekly[3]["fpr"] += 2 / 50
     assert continual.check_frozen(stream_cfg, weekly) == 2
+
+
+def test_log_rows_matches_single_writes_with_new_columns(tmp_path):
+    batch, single = tmp_path / "batch.csv", tmp_path / "single.csv"
+    for path in (batch, single):
+        results.log_metrics(path, "old", {"auc": 0.9})
+    rows = [{"run": "first", "auc": 0.8}, {"run": "second", "f1": 0.7, "seed": 44}]
+    results.log_rows(batch, rows, seed=42)
+    for row in rows:
+        results.log_metrics(single, row["run"], row, seed=42)
+    batched, singles = read_rows(batch), read_rows(single)
+    for row in batched + singles:
+        assert row.pop("timestamp")
+    assert batched == singles
+    assert [row["f1"] for row in batched] == ["", "", "0.7"]
+    assert [row["seed"] for row in batched] == ["", "42", "44"]
