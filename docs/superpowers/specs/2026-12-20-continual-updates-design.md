@@ -104,15 +104,19 @@ authenticode 8, pefilewarnings 88. The code builds the column ranges from thremb
 4. **Which groups push the false alarms?** The old LightGBM's SHAP values (`predict(..., pred_contrib=True)`)
    for the week 31-40 FPs and for weeks 1-12 clean files, mean per group; the difference shows which groups
    moved the clean files toward "malicious".
-5. **Intervention (the proof).** Take the group(s) that steps 2-4 agree on. In weeks 31-40, replace those
-   columns with the weeks 1-12 values (scaled value 0, the training mean) for every file, rescore with the frozen
-   ZeroDrift, and measure FPR at the validation threshold and TPR at 1% FPR.
-   - Fraction of the jump removed = (FPR_after_shock - FPR_intervened) / (FPR_after_shock - FPR_before_shock),
-     with FPR_before_shock from weeks 17-30.
-   - Control: neutralize 20 random sets of columns of the same size drawn from the other groups; report the
-     mean and 95% range of their fraction removed.
-   - The report may name a cause only if its fraction removed is clearly above the random controls (outside their
-     95% range) and TPR at 1% FPR does not collapse (stays within 5 points).
+5. **Intervention (the proof).** "Neutralize" a set of columns = set their scaled value to 0 (the weeks 1-12
+   mean) for every file of weeks 31-40, rescore with the frozen ZeroDrift, and measure FPR at the validation
+   threshold and TPR at 1% FPR.
+   - Fraction of the jump removed = (FPR_shock - FPR_neutralized) / (FPR_shock - FPR_before), with FPR_shock on
+     weeks 31-40 unchanged and FPR_before on weeks 17-24 (the weeks where the frozen model is still at about 1%).
+   - **Stage A, every group:** neutralize each of the 12 groups in turn (12 rows, descriptive). Steps 2-4 are
+     descriptive too; the intervention is the causal test, and the report says whether 2-4 agree with it.
+   - **Stage B, inside the top group** (largest fraction removed in stage A): neutralize its k most shifted
+     columns (by clean-file PSI from step 2) for k in 5, 20, 50, against 20 random sets of k non-constant columns
+     drawn from the same group, per k. This works for any group size, including imports (1,282 columns), and
+     points to specific features.
+   - The report may name a cause only if, for some k, the top-k fraction removed is above the 95th percentile of
+     its 20 random controls and TPR at 1% FPR drops by at most 5 points. Otherwise it says no cause was proven.
 
 ### Outputs
 
@@ -203,12 +207,27 @@ builder times one retrain first; if it is far above ~5 minutes, continue from th
 
 ### Statistics (`eval/continual_stats.py`)
 
-- Per run: mean over seeds of the block averages (area under time) of each metric, with the std over seeds.
-- **Paired comparisons:** each run against `frozen` and against `random` at the same share: the difference per
-  block, averaged over seeds, with a 95% bootstrap interval (10,000 resamples of the 12 blocks) and a Wilcoxon
-  signed-rank p-value over the 12 blocks. Reported separately for blocks before the shock (17-28) and after
-  (29-64).
-- A difference is called real only if its interval excludes zero.
+Models change every 4 weeks, but metrics are computed **per week** (5,000 files, 2,500 clean), which gives 48
+points instead of 12.
+
+- **Periods:** *before* = weeks 17-24 (frozen still at about 1% FPR); *after* = weeks 33-64 (the first block
+  scored by a model whose update could have seen shock labels; the shock is in week 31, inside block 29-32).
+  Weeks 25-32 are the transition and belong to neither period (they still count in the all-weeks averages).
+- Per run: mean over seeds of the weekly average (area under time) of each metric, per period and overall, with
+  the std over seeds.
+- **Paired comparisons:** the weekly difference between two runs (each averaged over its seeds), with a 95%
+  interval from a moving-block bootstrap that resamples whole 4-week blocks (weeks inside a block share a model,
+  so they are not independent), 10,000 resamples, seed 0. A Wilcoxon signed-rank p-value over the weeks is
+  reported as secondary, with that caveat.
+- **Four primary comparisons, fixed now, Holm-corrected together:**
+  1. `random` 2.5% vs `frozen`, after, TPR at 1% FPR
+  2. `random` 2.5% vs `frozen`, after, FPR at the run's threshold
+  3. `uncertainty` 2.5% vs `random` 2.5%, after, TPR at 1% FPR
+  4. `random_delay1` vs `random` 2.5%, after, TPR at 1% FPR
+  Every other comparison is marked exploratory in `continual_compare.csv` (column `primary`), and the report
+  presents it as such.
+- A difference is called real only if its interval excludes zero (and, for the primary four, its Holm-adjusted
+  p is below 0.05).
 
 ## Checks that prove the results are right
 
@@ -216,10 +235,13 @@ builder times one retrain first; if it is far above ~5 minutes, continue from th
    `results/weekly/Dot_Net/horizon_old_zerodrift.csv` for weeks 17-64. The checkpoint was saved on an RTX 4050 and
    runs here on an RTX 3060: a gap of one or two files in a week is a match (report it); a larger gap stops
    everything.
-2. **Expected order:** `all_labels` ≥ `random` at 10% ≥ `random` at 2.5% ≥ `frozen` on post-shock blocks, on
-   `tpr_at_1fpr` and on `fpr`. A break in the order is treated as a bug until shown otherwise.
-3. **Placebo before the shock:** on blocks 17-28 the old model is still fine, so no update run may gain more than
-   the bootstrap noise there. Gains must appear after week 31.
+2. **Expected order:** `all_labels` ≥ `random` 10% ≥ `random` 2.5% ≥ `frozen` in the *after* period, on the
+   threshold-free metrics (TPR at 1% FPR and ROC-AUC). FPR at the threshold is left out: every labeling run aims
+   at 1%, so their FPRs differ by less than the noise floor. A break counts only if the lower run beats the higher
+   one with an interval that excludes zero; that is treated as a bug until shown otherwise.
+3. **Gains follow the shock:** for `random` 2.5% vs `frozen`, the gain in TPR at 1% FPR *after* must exceed the
+   gain *before* (moving-block bootstrap interval of the difference of the two period means excludes zero). A
+   pre-shock gain is not a bug (slow drift is plausible); it is reported as a finding.
 4. **Shuffled labels hurt:** `shuffled_labels` must score below `random` at 2.5% on post-shock blocks.
 5. **Calibration check:** for every labeling run, the realized FPR on each next block, with its Wilson interval,
    plotted against the 1% target; the spread is compared with the 0.45-point noise floor.
@@ -280,6 +302,10 @@ plot styling within the repo's look, how raw fields are flattened for the FP pro
 - Threshold from the latest 2 blocks' calibration slices, minimum 100 clean files.
 - Placebo before the shock replaces the time-shuffle control (shuffling cannot show what was claimed: every week
   after 17 differs from weeks 1-12, so updates on shuffled data would still help).
-- Intervention: neutralize to the weeks 1-12 mean; cause accepted only against 20 random same-size controls.
+- Intervention: neutralize to the weeks 1-12 mean; all 12 groups tested (stage A), then top-k columns inside
+  the top group against 20 random k-column sets from that group (stage B).
+- Statistics per week with a moving-block bootstrap (4-week blocks); periods before = 17-24, after = 33-64;
+  four primary comparisons, Holm-corrected; everything else exploratory.
+- Checks 2-3 use threshold-free metrics; FPR at the threshold is judged by the calibration check.
 - Before/after windows for the cause analysis: weeks 1-12 vs 31-40.
 - Replay of an equal number of week 1-12 files; fixed 3 epochs; LightGBM one seed.
