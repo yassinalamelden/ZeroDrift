@@ -14,6 +14,7 @@ import polars as pl
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 from matplotlib.ticker import PercentFormatter
 
+from eval.continual_stats import latest_runs, seed_mean
 from utils.config import REPO_ROOT, load_config
 
 BLUE, ORANGE, AQUA, VIOLET = "#257de0", "#f47230", "#00b894", "#6a4ce2"
@@ -88,6 +89,119 @@ def drift_year(results: Path) -> plt.Figure:
     axes[1].set_xlabel("Test week")
     fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncols=2, fontsize=9)
     fig.tight_layout(rect=(0, 0, 1, 0.9))
+    return fig
+
+
+CONTINUAL_ARMS = {
+    "frozen": (0.0, "Frozen", MUTED, "-"),
+    "threshold_only": (0.0, "Threshold only", AQUA, "--"),
+    "random": (0.025, "Random 2.5%", BLUE, "-"),
+    "uncertainty": (0.025, "Uncertainty 2.5%", VIOLET, "--"),
+    "all_labels": (0.975, "All labels", INK, ":"),
+    "lgbm_random": (0.025, "LightGBM random 2.5%", ORANGE, "-."),
+}
+
+
+def _continual_weekly(results: Path) -> pl.DataFrame | None:
+    path = results / "continual_weekly.csv"
+    if not path.exists():
+        return None
+    blocks = results / "continual.csv"
+    return latest_runs(pl.read_csv(path), pl.read_csv(blocks) if blocks.exists() else None)
+
+
+def _week_axis(ax):
+    ax.set(xlim=(16.5, 64.5), xticks=[17, 21, 25, 31, 37, 41, 45, 49, 53, 57, 61, 64])
+    ax.axvline(31, color=MUTED, ls=":", lw=1.2, label="Shock (week 31)")
+    ax.yaxis.set_major_formatter(PercentFormatter(1))
+
+
+def continual_lines(results: Path) -> plt.Figure | None:
+    """Weekly seed means for the six immediate-update comparison arms."""
+    weekly = _continual_weekly(results)
+    if weekly is None:
+        return None
+    fig, (a, b) = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
+    for run, (share, label, color, style) in CONTINUAL_ARMS.items():
+        scores = seed_mean(weekly, (run, share, 0))
+        for ax, metric in ((a, "tpr_at_1fpr"), (b, "fpr")):
+            ax.plot(scores["week"], scores[metric], color=color, ls=style, label=label, lw=1.6)
+    for ax in (a, b):
+        _week_axis(ax)
+    b.axhline(.01, color=MUTED, ls="--", lw=1.2, label="1% target")
+    a.set(title="Malware caught at 1% FPR", ylabel="True positive rate")
+    b.set(title="Clean files flagged at the run's threshold", ylabel="False positive rate", xlabel="Test week")
+    fig.legend(*b.get_legend_handles_labels(), loc="upper center", ncols=4, fontsize=9)
+    fig.tight_layout(rect=(0, 0, 1, .91))
+    return fig
+
+
+def label_budget(results: Path) -> plt.Figure | None:
+    """After-period means and between-seed standard deviations by total label share."""
+    path = results / "continual_summary.csv"
+    if not path.exists():
+        return None
+    after = pl.read_csv(path).filter(period="after", delay=0).sort("share")
+    calibration_share = load_config()["continual"]["calibration_share"]
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.8))
+    for ax, metric, title in zip(axes, ("tpr_at_1fpr", "fpr"), ("Malware caught at 1% FPR", "Clean files flagged")):
+        for run, color, marker in (("random", BLUE, "o"), ("uncertainty", VIOLET, "s")):
+            rows = after.filter(run=run)
+            budget = calibration_share + rows["share"].round(6)
+            ax.errorbar(budget, rows[f"{metric}_mean"], yerr=rows[f"{metric}_std"].to_numpy(),
+                        color=color, marker=marker, capsize=3, label=run.capitalize())
+        for run in ("frozen", "all_labels"):
+            share, label, color, _ = CONTINUAL_ARMS[run]
+            ref = after.filter(pl.col("share").round(6) == share, run=run)
+            if ref.height:
+                ax.axhline(ref[f"{metric}_mean"].item(), color=color, ls="--" if run == "frozen" else ":", label=label)
+        ax.set(title=title, xlabel="Labels per block (calibration + training)", ylabel="Weeks 33–64 mean")
+        ax.set_xticks(sorted(set(calibration_share + after.filter(run="random")["share"].round(6))))
+        ax.xaxis.set_major_formatter(PercentFormatter(1, decimals=1))
+        ax.yaxis.set_major_formatter(PercentFormatter(1))
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncols=4)
+    fig.tight_layout(rect=(0, 0, 1, .90))
+    return fig
+
+
+def calibration(results: Path) -> plt.Figure | None:
+    """Realized weekly FPR and Wilson intervals for two matched seed-42 runs."""
+    weekly = _continual_weekly(results)
+    if weekly is None:
+        return None
+    fig, ax = plt.subplots(figsize=(9, 4))
+    ax.axhspan(.01 - .0045, .01 + .0045, color=MUTED, alpha=.15, label="Noise floor (±0.45 pp)")
+    for run in ("threshold_only", "random"):
+        share, label, color, style = CONTINUAL_ARMS[run]
+        w = weekly.filter(pl.col("share").round(6) == share, run=run, delay=0, seed=42).sort("week")
+        ax.fill_between(w["week"], w["fpr_low"], w["fpr_high"], color=color, alpha=.18)
+        ax.plot(w["week"], w["fpr"], color=color, ls=style, label=label)
+    ax.axhline(.01, color=INK, ls="--", lw=1.2, label="1% target")
+    _week_axis(ax)
+    ax.set(title="Weekly false positive rates with Wilson intervals (seed 42)", ylabel="False positive rate", xlabel="Test week")
+    fig.legend(*ax.get_legend_handles_labels(), loc="upper center", ncols=5, fontsize=9)
+    fig.tight_layout(rect=(0, 0, 1, .91))
+    return fig
+
+
+def drift_cause_bars(results: Path) -> plt.Figure | None:
+    """Align group shifts and signed stage A intervention effects by feature group."""
+    folder = results / "drift_cause"
+    shift, intervention = folder / "group_shift.csv", folder / "intervention_groups.csv"
+    if not shift.exists() or not intervention.exists():
+        return None
+    rows = pl.read_csv(shift).join(pl.read_csv(intervention), on="group", how="full", coalesce=True).sort("psi_clean", nulls_last=True)
+    fig, (a, b) = plt.subplots(1, 2, figsize=(9, 4.8), sharey=True)
+    a.barh(rows["group"], rows["psi_clean"], color=BLUE)
+    b.barh(rows["group"], rows["fraction_removed"], color=ORANGE)
+    a.set(title="Clean-file distribution shift", xlabel="Population stability index (PSI)", ylabel="Feature group")
+    b.set(title="Stage A intervention", xlabel="Fraction of the FPR jump removed")
+    b.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    b.axvline(0, color=MUTED, lw=1)
+    for ax in (a, b):
+        ax.grid(False)
+        ax.grid(axis="x")
+    fig.tight_layout(w_pad=2)
     return fig
 
 
@@ -241,8 +355,12 @@ def draw_all(cfg: dict, results: Path, out: Path) -> list[Path]:
             "workflow": workflow(cfg), "model_architecture": model_architecture(cfg), "time_split": time_split(cfg),
             "training_curves_dotnet": training_curves(results), "tuning_loss_dotnet": tuning_loss(results),
             "main_results": main_results(results), "weekly_results": weekly_results(results), "drift_year": drift_year(results),
+            "continual": continual_lines(results), "label_budget": label_budget(results),
+            "calibration": calibration(results), "drift_cause": drift_cause_bars(results),
         }
         for name, fig in figures.items():
+            if fig is None:
+                continue
             fig.savefig(out / f"{name}.png", dpi=200, facecolor="white")
             plt.close(fig)
             written.append(out / f"{name}.png")
