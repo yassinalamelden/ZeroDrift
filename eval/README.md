@@ -53,3 +53,13 @@ The four primary comparisons all use the after period and a 2.5% training share 
 Each comparison pairs the two seed-averaged scores for the same week. The 95% interval uses 10,000 draws from a non-overlapping block bootstrap with blocks aligned to the 4-week update blocks, so no resampled block straddles two models. The secondary Wilcoxon p-value treats weeks as independent. For exploratory comparisons, `real` means the interval excludes zero. Primary comparisons also require a Holm-adjusted p-value below 0.05. A partial run adjusts for the available primary comparisons and prints which are missing.
 
 Check 5 gives each seed-week equal weight when counting Wilson intervals that cover 1% and measuring the spread of weekly realized FPR. The reference spread is 0.0045 in FPR units. Check 6 uses weeks 53–64. Its `gap_closed` divides the gain over frozen by the recent model's gain over frozen. A value of 0.5 means half the gap closed. A zero reference gap gives a null fraction.
+
+## Frozen detector drift (WP4)
+
+Run `python -m eval.drift_cause` on the prepared .NET data and local raw JSONL archives. The frozen detector uses its weeks 13–16 validation logit for both the baseline (17–24) and shock (31–40) FPR. Each file has equal weight within its window.
+
+Under `results/drift_cause/`, `fp_profile.csv` compares raw metadata from false alarms with 5,000 sampled clean training files. Each value counts once per file. Lift divides the false-positive share by the reference share, with a floor of one reference file. `group_shift.csv` contains clean and malware PSI on scaled inputs, held-out domain AUC and grouped gain on clean raw inputs, and the difference in mean signed old-tree SHAP contributions between false alarms and the reference sample.
+
+`intervention_groups.csv` replaces one group at a time with its measured post-clipping training mean. The fraction removed divides the FPR reduction by the original excess over baseline. In the group with the largest fraction, `intervention_columns.csv` compares the highest clean-PSI columns against 20 seeded random sets for each effective size. Constant reference columns are excluded. Each TPR uses the rescored after-window threshold at 1% FPR.
+
+`findings.md` reports a cause as proven for this model intervention when the targeted fraction strictly exceeds its same-size controls' 95th percentile and recall falls by at most five percentage points. Recall gains also qualify. The smallest qualifying size wins.

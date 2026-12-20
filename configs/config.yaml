@@ -93,3 +93,12 @@ continual:                   # WP4: test-then-update the old model (drift_horizo
 eval:
   fpr_targets: [0.01, 0.001] # primary metrics: TPR @ 1% and 0.1% FPR
   threshold_fpr: 0.01        # threshold applied to the challenge set
+
+drift_cause:                 # WP4 part 1: why the old model ages in week 31
+  before: [1, 12]            # reference weeks (the start window's training weeks)
+  after: [31, 40]            # weeks after the shock
+  baseline: [17, 24]         # weeks where the frozen model is still at about 1% FPR
+  top_k: [5, 20, 50]
+  n_controls: 20
+  max_tpr_drop: 0.05
+  domain_rounds: 100
