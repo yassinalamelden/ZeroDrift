@@ -2,6 +2,7 @@
 
 1. Score the baseline and after windows at the frozen validation logit. Compare
    raw metadata of after-window false positives with sampled clean training files.
+   Rank values present in at least 20 false alarms and at least 1% of them.
 2. Compute column PSI in scaled space, separately within each class. Average
    non-constant reference columns within each thrember group.
 3. Fit five clean-file old/new domain classifiers on raw features. Report held-out
@@ -47,15 +48,24 @@ def _count_files(records):
     return size, counts
 
 
-def fp_profile(fp, ref, top=15):
+def _minimum_count(n_fp):
+    return max(20, (n_fp + 99) // 100)  # Round 1% up to a whole file.
+
+
+def fp_profile(fp, ref, top=15, min_count=None):
+    """Rank supported values within each field. An explicit min_count overrides the floor."""
     n_fp, fp_counts = _count_files(fp)
     n_ref, ref_counts = _count_files(ref)
+    if min_count is None:
+        min_count = _minimum_count(n_fp)
     if not n_ref:
         raise ValueError("Empty clean reference")
     rows = []
     for field, counts in fp_counts.items():
         field_rows = []
         for value, count in counts.items():
+            if count < min_count:
+                continue
             ref_count = ref_counts[field][value]
             share, ref_share = count / n_fp, ref_count / n_ref
             field_rows.append((field, value, count, share, ref_count, ref_share,
@@ -187,6 +197,23 @@ def verdict(stage_b, max_tpr_drop):
     return dict(proven=False, k=None, fraction=None, control_p95=None)
 
 
+def control_comparison(top, controls):
+    """Count strict wins and include tied controls in the empirical upper tail."""
+    wins = int(np.count_nonzero(controls < top))
+    return wins, (1 + len(controls) - wins) / (1 + len(controls))
+
+
+def verdict_sentence(decision, winner, n_controls):
+    if not decision["proven"]:
+        return "No cause proven."
+    fraction, k = decision["fraction"], decision["k"]
+    label = "Cause proven" if fraction >= .5 else "Partial cause proven"
+    remaining = max(0., 1 - fraction)
+    return (f"{label} at k={k}. Neutralizing {k} {winner} columns removes {fraction:.1%} "
+            f"of the FPR jump (95th percentile of {n_controls} controls, {decision['control_p95']:.1%}). "
+            f"{remaining:.1%} of the jump remains unexplained.")
+
+
 def _selected_records(cfg, weeks, hashes):
     seen = 0
     for record in raw_records(cfg, weeks, hashes):
@@ -296,30 +323,54 @@ def main():
              f"Unchanged after TPR at 1% FPR {tpr_at_fpr(after.y, scores, .01):.6f}.",
              f"Maximum absolute post-clipping training mean {np.abs(mean).max():.8g} "
              f"over {len(mean)} columns. Neutralization uses measured scaled means.",
-             "", "## Highest lift per field", "", "Field | Value | FP count/share | Reference count/share | Lift",
+             "", "## Highest lift per field", "",
+             f"Minimum support: {_minimum_count(len(fp))} of {len(fp)} false positives.", "",
+             "Field | Value | FP count/share | Reference count/share | Lift",
              "---|---|---:|---:|---:"]
     for row in profile.unique("field", keep="first", maintain_order=True).iter_rows(named=True):
         lines.append("{field} | {value} | {count_fp}/{share_fp:.4f} | {count_ref}/{share_ref:.4f} | {lift:.3f}".format(**row))
+    expected_fields = set(flatten({})) | {"import_function"}
+    for field in sorted(expected_fields - set(profile["field"])):
+        lines.extend(["", f"No {field} value reached the minimum support."])
     lines.extend(["", f"## Group rankings (domain AUC {auc:.5f})", ""])
+    ranks = []
+    agreements = 0
     for metric in ("psi_clean", "psi_malware", "domain_gain", "shap_fp_minus_ref"):
         ordered = shift.fill_nan(None).sort(metric, descending=True, nulls_last=True)
         lines.append(f"- {metric}: " + ", ".join(f"{g} {v:.4f}" if v is not None else f"{g} n/a"
                      for g, v in ordered.select("group", metric).iter_rows()))
+        if metric != "psi_malware":
+            value = ordered.filter(pl.col("group") == winner)[metric].item()
+            rank = None if value is None else 1 + (ordered[metric] > value).sum()
+            ranks.append(f"{metric} {rank if rank is not None else 'unranked'}")
+            agreements += int(rank is not None and rank <= 3)
+    lines.extend(["", f"Stage A winner {winner} ranks in steps 2–4: " + ", ".join(ranks) + ".",
+                  f"{agreements} of 3 descriptive rankings agree with the intervention "
+                  f"under the top-three criterion for {winner}."])
     lines.extend(["", "## Stage A", "", "Group | FPR | TPR at 1% FPR | Fraction removed | TPR drop",
                   "---|---:|---:|---:|---:"])
     for group, fpr, tpr, frac, drop in a.sort("fraction_removed", descending=True).iter_rows():
         lines.append(f"{group} | {fpr:.5f} | {tpr:.5f} | {frac:.5f} | {drop:.5f}")
-    lines.extend(["", f"## Stage B within {winner}", "",
+    lines.extend(["", f"Stage A selected {winner} from {a.height} groups on the same weeks used for "
+                  "evaluation, so its estimated fraction removed is optimistic.",
+                  "", f"## Stage B within {winner}", "",
                   f"Requested k {c['top_k']}. Eligible columns {len(ranked)}. "
                   f"Effective k {sorted(set(b['k']))}. Controls per k {c['n_controls']}.", "",
-                  "k | FPR | TPR at 1% FPR | Fraction removed | Control p95 | TPR drop",
-                  "---:|---:|---:|---:|---:|---:"])
+                  "Empirical p = (1 + controls matching or exceeding the top fraction) / (1 + controls).", "",
+                  "k | FPR | TPR at 1% FPR | Fraction removed | Control p95 | TPR drop | Controls beaten | Empirical p",
+                  "---:|---:|---:|---:|---:|---:|---:|---:"])
     for row in b.filter(pl.col("kind") == "top").iter_rows(named=True):
-        controls = b.filter((pl.col("kind") == "random") & (pl.col("k") == row["k"]))
+        controls = b.filter((pl.col("kind") == "random") & (pl.col("k") == row["k"]))["fraction_removed"].to_numpy()
+        wins, empirical_p = control_comparison(row["fraction_removed"], controls)
         lines.append("{k} | {fpr:.5f} | {tpr_at_1fpr:.5f} | {fraction_removed:.5f} | {p95:.5f} | {tpr_drop:.5f}".format(
-            **row, p95=np.percentile(controls["fraction_removed"], 95)))
+            **row, p95=np.percentile(controls, 95)) + f" | {wins}/{len(controls)} | {empirical_p:.5f}")
     lines.extend(["", f"Highest-PSI column indices in order: {ranked[:max(c['top_k'])].tolist()}.",
-                  "", f"Verdict: proven at k={decision['k']}." if decision["proven"] else "Verdict: not proven."])
+                  "", f"Top five columns in {winner} (global index → zero-based group offset): "
+                  + ", ".join(f"{col} → {col - span.start}" for col in ranked[:5]) + "."])
+    if winner == "imports":
+        lines.append("In thrember ImportsInfo, offsets 0 and 1 count imported functions and distinct DLLs, "
+                     "2–257 count hashed DLL names, and 258–1281 count hashed DLL-qualified function names.")
+    lines.extend(["", verdict_sentence(decision, winner, c["n_controls"])])
     (folder / "findings.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     log(lines[-1])
 

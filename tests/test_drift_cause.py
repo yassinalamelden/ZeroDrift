@@ -6,6 +6,7 @@ from eval.drift_cause import (
     column_psi, domain_classifier, fp_profile, fraction_removed, group_shift,
     neutralize, shap_by_group, stage_a, stage_b, verdict,
 )
+from eval import drift_cause
 
 GROUPS = {"a": slice(0, 10), "b": slice(10, 20), "c": slice(20, 30)}
 
@@ -77,7 +78,7 @@ def test_verdict_rejects_when_tpr_collapses():
 
 def test_profile_counts_files_and_includes_imported_functions():
     record = {"imports": {"A.dll": ["func", "func"]}}
-    df = fp_profile([record, {}], [{}, {}, {}, {}])
+    df = fp_profile([record, {}], [{}, {}, {}, {}], min_count=1)
     row = df.filter(pl.col("field") == "import_function").row(0, named=True)
     assert (row["count_fp"], row["share_fp"], row["count_ref"], row["lift"]) == (1, .5, 0, 2)
 
@@ -102,3 +103,46 @@ def test_measured_post_clip_mean_replaces_only_selected_columns():
     x = np.array([[1., 3.], [2., 4.]])
     result = neutralize(x, np.array([1]), np.array([.12, -.08]))
     np.testing.assert_array_equal(result, [[1., -.08], [2., -.08]])
+
+
+@pytest.mark.parametrize("n_fp,cutoff", [(100, 20), (2050, 21)])
+def test_low_count_high_lift_cannot_outrank_supported_value(n_fp, cutoff):
+    common = {"file_property": ["common"]}
+    rare = {"file_property": ["rare"]}
+    fp = [rare] * (cutoff - 1) + [common] * cutoff + [{}] * (n_fp - 2 * cutoff + 1)
+    profile = fp_profile(fp, [common] * 100)
+    assert profile.select("value", "count_fp").rows() == [("common", cutoff)]
+
+
+def control_table(k, top, controls):
+    return pl.DataFrame({"k": [k] * (len(controls) + 1),
+                         "kind": ["top"] + ["random"] * len(controls),
+                         "fraction_removed": [top, *controls],
+                         "tpr_drop": [0.] * (len(controls) + 1)})
+
+
+def test_verdict_rejects_equality_with_p95():
+    assert not verdict(control_table(5, .5, [0.] * 10 + [.5] * 10), .05)["proven"]
+
+
+def test_verdict_uses_smallest_passing_k_even_if_its_top_loses_to_best_control():
+    tables = [control_table(k, top, [0.] * 19 + [1.])
+              for k, top in [(50, .8), (20, .6), (5, .02)]]
+    assert verdict(pl.concat(tables), .05) == {
+        "proven": True, "k": 20, "fraction": .6, "control_p95": pytest.approx(.05)}
+
+
+def test_verdict_rejects_top_between_p90_and_p95():
+    # With these 20 controls, linear interpolation gives p90=.1 and p95=1.
+    assert not verdict(control_table(5, .6, [0.] * 18 + [1., 1.]), .05)["proven"]
+
+
+def test_empirical_p_counts_tied_controls_against_the_top():
+    assert drift_cause.control_comparison(.5, np.array([.1, .5, .5, .9])) == (1, .8)
+
+
+@pytest.mark.parametrize("fraction,label", [(.499, "Partial cause proven"), (.5, "Cause proven")])
+def test_verdict_wording_at_half_jump(fraction, label):
+    decision = {"proven": True, "fraction": fraction, "k": 5, "control_p95": .2}
+    assert drift_cause.verdict_sentence(decision, "imports", 20).startswith(label)
+    assert drift_cause.verdict_sentence({"proven": False}, "imports", 20) == "No cause proven."
