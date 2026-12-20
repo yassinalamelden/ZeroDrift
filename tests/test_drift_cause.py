@@ -67,7 +67,11 @@ def test_stage_a_and_b_prove_the_planted_cause(windows):
     assert set(b["k"]) == {5, 10}
     five = b.filter(pl.col("k") == 5)
     assert five.filter(pl.col("kind") == "top")["fraction_removed"][0] > five.filter(pl.col("kind") == "random")["fraction_removed"].max()
-    assert verdict(b, 0.05) == {"proven": True, "k": 5, "fraction": 1, "control_p95": 0}
+    decision = verdict(b, 0.05)
+    assert decision == {"proven": True, "k": 5, "fraction": 1, "control_p95": 0,
+                        "wins": 20, "empirical_p": 1 / 21}
+    assert "tpr_at_threshold" in a.columns and "tpr_at_threshold" in b.columns
+    assert (a["tpr_at_threshold"] <= 1).all()
 
 
 def test_verdict_rejects_when_tpr_collapses():
@@ -129,7 +133,8 @@ def test_verdict_uses_smallest_passing_k_even_if_its_top_loses_to_best_control()
     tables = [control_table(k, top, [0.] * 19 + [1.])
               for k, top in [(50, .8), (20, .6), (5, .02)]]
     assert verdict(pl.concat(tables), .05) == {
-        "proven": True, "k": 20, "fraction": .6, "control_p95": pytest.approx(.05)}
+        "proven": True, "k": 20, "fraction": .6, "control_p95": pytest.approx(.05),
+        "wins": 19, "empirical_p": pytest.approx(2 / 21)}
 
 
 def test_verdict_rejects_top_between_p90_and_p95():
@@ -141,8 +146,37 @@ def test_empirical_p_counts_tied_controls_against_the_top():
     assert drift_cause.control_comparison(.5, np.array([.1, .5, .5, .9])) == (1, .8)
 
 
-@pytest.mark.parametrize("fraction,label", [(.499, "Partial cause proven"), (.5, "Cause proven")])
-def test_verdict_wording_at_half_jump(fraction, label):
-    decision = {"proven": True, "fraction": fraction, "k": 5, "control_p95": .2}
-    assert drift_cause.verdict_sentence(decision, "imports", 20).startswith(label)
+def _decision(fraction, wins=20):
+    return {"proven": True, "fraction": fraction, "k": 5, "control_p95": .2,
+            "wins": wins, "empirical_p": (21 - wins) / 21}
+
+
+def test_partial_cause_is_reported_as_an_in_sample_lead():
+    text = drift_cause.verdict_sentence(_decision(.154), "imports", 20)
+    assert text == (
+        "In-sample partial cause at k=5: neutralizing 5 imports columns removes 15.4% of the FPR jump; "
+        "it beats 20/20 random controls (empirical p = 1/21 ≈ 0.048, the smallest 20 controls allow), "
+        "but the group and k were chosen on these same weeks, so treat this as a lead, not a proof. "
+        "84.6% of the jump is unexplained.")
     assert drift_cause.verdict_sentence({"proven": False}, "imports", 20) == "No cause proven."
+
+
+def test_cause_at_half_the_jump_keeps_the_in_sample_caveat():
+    text = drift_cause.verdict_sentence(_decision(.5, wins=19), "imports", 20)
+    assert text.startswith("Cause proven at k=5")
+    assert "beats 19/20 random controls (empirical p = 2/21 ≈ 0.095)" in text
+    assert "the smallest" not in text
+    assert "chosen on these same weeks" in text
+
+
+def test_presence_line_says_whether_clean_files_have_the_field_empty():
+    text = drift_cause.presence_line("file_property", 3, 100, 0, 200)
+    assert "file_property" in text and "3.0% of false positives" in text
+    assert "empty in every clean reference file" in text
+    assert "empty in 80.0%" in drift_cause.presence_line("x", 5, 100, 40, 200)
+
+
+def test_profile_reports_how_many_files_have_each_field():
+    presence = {}
+    fp_profile([{"file_property": ["a"]}, {}], [{}, {}, {}, {}], min_count=1, presence=presence)
+    assert presence["file_property"] == (1, 2, 0, 4)

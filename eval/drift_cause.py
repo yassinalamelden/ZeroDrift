@@ -35,6 +35,7 @@ from utils.config import REPO_ROOT, load_config
 
 def _count_files(records):
     counts = defaultdict(Counter)
+    present = Counter()  # files with at least one value for the field
     size = 0
     for record in records:
         fields = flatten(record)
@@ -44,18 +45,34 @@ def _count_files(records):
         ]
         for field, values in fields.items():
             counts[field].update(set(values))
+            present[field] += bool(values)
         size += 1
-    return size, counts
+    return size, counts, present
 
 
 def _minimum_count(n_fp):
     return max(20, (n_fp + 99) // 100)  # Round 1% up to a whole file.
 
 
-def fp_profile(fp, ref, top=15, min_count=None):
-    """Rank supported values within each field. An explicit min_count overrides the floor."""
-    n_fp, fp_counts = _count_files(fp)
-    n_ref, ref_counts = _count_files(ref)
+def presence_line(field, fp_have, n_fp, ref_have, n_ref):
+    """Say how often a field is filled, for fields where no value had enough support."""
+    empty = ("empty in every clean reference file" if ref_have == 0
+             else f"empty in {1 - ref_have / n_ref:.1%} of clean reference files")
+    return (f"{field} is non-empty in {fp_have / n_fp:.1%} of false positives and "
+            f"{ref_have / n_ref:.1%} of reference files; it is {empty}.")
+
+
+def fp_profile(fp, ref, top=15, min_count=None, presence=None):
+    """Rank supported values within each field. An explicit min_count overrides the floor.
+
+    If a dict is passed as `presence`, it receives for every field
+    (false positives with a value, false positives, reference with a value, reference).
+    """
+    n_fp, fp_counts, fp_present = _count_files(fp)
+    n_ref, ref_counts, ref_present = _count_files(ref)
+    if presence is not None:
+        for field in fp_counts.keys() | ref_counts.keys():
+            presence[field] = (fp_present[field], n_fp, ref_present[field], n_ref)
     if min_count is None:
         min_count = _minimum_count(n_fp)
     if not n_ref:
@@ -156,7 +173,8 @@ def _measure(score, x, y, threshold, before, mean):
         scores = score(neutralize(x, cols, mean))
         fpr = rates(y, scores, threshold)["fpr"]
         tpr = tpr_at_fpr(y, scores, .01)
-        return dict(fpr=fpr, tpr_at_1fpr=tpr, fraction_removed=fraction_removed(shock, fpr, before),
+        return dict(fpr=fpr, tpr_at_1fpr=tpr, tpr_at_threshold=rates(y, scores, threshold)["tpr"],
+                    fraction_removed=fraction_removed(shock, fpr, before),
                     tpr_drop=recall - tpr)
     return measure
 
@@ -193,7 +211,9 @@ def verdict(stage_b, max_tpr_drop):
         controls = subset.filter(pl.col("kind") == "random")["fraction_removed"]
         p95 = float(np.percentile(controls, 95))
         if top["fraction_removed"] > p95 and top["tpr_drop"] <= max_tpr_drop:
-            return dict(proven=True, k=k, fraction=top["fraction_removed"], control_p95=p95)
+            wins, empirical_p = control_comparison(top["fraction_removed"], controls.to_numpy())
+            return dict(proven=True, k=k, fraction=top["fraction_removed"], control_p95=p95,
+                        wins=wins, empirical_p=empirical_p)
     return dict(proven=False, k=None, fraction=None, control_p95=None)
 
 
@@ -204,14 +224,21 @@ def control_comparison(top, controls):
 
 
 def verdict_sentence(decision, winner, n_controls):
+    """State the result with its in-sample caveat: the group and k were picked on the same weeks."""
     if not decision["proven"]:
         return "No cause proven."
     fraction, k = decision["fraction"], decision["k"]
-    label = "Cause proven" if fraction >= .5 else "Partial cause proven"
-    remaining = max(0., 1 - fraction)
-    return (f"{label} at k={k}. Neutralizing {k} {winner} columns removes {fraction:.1%} "
-            f"of the FPR jump (95th percentile of {n_controls} controls, {decision['control_p95']:.1%}). "
-            f"{remaining:.1%} of the jump remains unexplained.")
+    wins, p = decision["wins"], decision["empirical_p"]
+    smallest = f", the smallest {n_controls} controls allow" if wins == n_controls else ""
+    beats = (f"it beats {wins}/{n_controls} random controls (empirical p = "
+             f"{round(p * (n_controls + 1))}/{n_controls + 1} ≈ {p:.3f}{smallest}), but the group and k "
+             "were chosen on these same weeks, ")
+    removed = f"neutralizing {k} {winner} columns removes {fraction:.1%} of the FPR jump; "
+    remaining = f"{max(0., 1 - fraction):.1%} of the jump is unexplained."
+    if fraction >= .5:
+        return f"Cause proven at k={k}: {removed}{beats}so confirm it on other weeks. {remaining}"
+    return (f"In-sample partial cause at k={k}: {removed}{beats}"
+            f"so treat this as a lead, not a proof. {remaining}")
 
 
 def _selected_records(cfg, weeks, hashes):
@@ -272,7 +299,9 @@ def main():
         return _selected_records(cfg, weeks, set(split.meta["sha256"][rows].to_list()))
 
     log(f"Streaming {len(fp)} false positives and {len(ref)} references")
-    profile = fp_profile(records(after, fp, c["after"]), records(old, ref, c["before"]))
+    presence = {}
+    profile = fp_profile(records(after, fp, c["after"]), records(old, ref, c["before"]),
+                         presence=presence)
     profile.write_csv(folder / "fp_profile.csv")
 
     log("Measuring scaled training mean and class-specific PSI")
@@ -331,7 +360,8 @@ def main():
         lines.append("{field} | {value} | {count_fp}/{share_fp:.4f} | {count_ref}/{share_ref:.4f} | {lift:.3f}".format(**row))
     expected_fields = set(flatten({})) | {"import_function"}
     for field in sorted(expected_fields - set(profile["field"])):
-        lines.extend(["", f"No {field} value reached the minimum support."])
+        lines.extend(["", f"No {field} value reached the minimum support. "
+                      + presence_line(field, *presence[field])])
     lines.extend(["", f"## Group rankings (domain AUC {auc:.5f})", ""])
     ranks = []
     agreements = 0
@@ -347,22 +377,23 @@ def main():
     lines.extend(["", f"Stage A winner {winner} ranks in steps 2–4: " + ", ".join(ranks) + ".",
                   f"{agreements} of 3 descriptive rankings agree with the intervention "
                   f"under the top-three criterion for {winner}."])
-    lines.extend(["", "## Stage A", "", "Group | FPR | TPR at 1% FPR | Fraction removed | TPR drop",
-                  "---|---:|---:|---:|---:"])
-    for group, fpr, tpr, frac, drop in a.sort("fraction_removed", descending=True).iter_rows():
-        lines.append(f"{group} | {fpr:.5f} | {tpr:.5f} | {frac:.5f} | {drop:.5f}")
+    lines.extend(["", "## Stage A", "", "Group | FPR | TPR at 1% FPR | TPR at fixed threshold | Fraction removed | TPR drop",
+                  "---|---:|---:|---:|---:|---:"])
+    for row in a.sort("fraction_removed", descending=True).iter_rows(named=True):
+        lines.append("{group} | {fpr:.5f} | {tpr_at_1fpr:.5f} | {tpr_at_threshold:.5f} | "
+                     "{fraction_removed:.5f} | {tpr_drop:.5f}".format(**row))
     lines.extend(["", f"Stage A selected {winner} from {a.height} groups on the same weeks used for "
                   "evaluation, so its estimated fraction removed is optimistic.",
                   "", f"## Stage B within {winner}", "",
                   f"Requested k {c['top_k']}. Eligible columns {len(ranked)}. "
                   f"Effective k {sorted(set(b['k']))}. Controls per k {c['n_controls']}.", "",
                   "Empirical p = (1 + controls matching or exceeding the top fraction) / (1 + controls).", "",
-                  "k | FPR | TPR at 1% FPR | Fraction removed | Control p95 | TPR drop | Controls beaten | Empirical p",
-                  "---:|---:|---:|---:|---:|---:|---:|---:"])
+                  "k | FPR | TPR at 1% FPR | TPR at fixed threshold | Fraction removed | Control p95 | TPR drop | Controls beaten | Empirical p",
+                  "---:|---:|---:|---:|---:|---:|---:|---:|---:"])
     for row in b.filter(pl.col("kind") == "top").iter_rows(named=True):
         controls = b.filter((pl.col("kind") == "random") & (pl.col("k") == row["k"]))["fraction_removed"].to_numpy()
         wins, empirical_p = control_comparison(row["fraction_removed"], controls)
-        lines.append("{k} | {fpr:.5f} | {tpr_at_1fpr:.5f} | {fraction_removed:.5f} | {p95:.5f} | {tpr_drop:.5f}".format(
+        lines.append("{k} | {fpr:.5f} | {tpr_at_1fpr:.5f} | {tpr_at_threshold:.5f} | {fraction_removed:.5f} | {p95:.5f} | {tpr_drop:.5f}".format(
             **row, p95=np.percentile(controls, 95)) + f" | {wins}/{len(controls)} | {empirical_p:.5f}")
     lines.extend(["", f"Highest-PSI column indices in order: {ranked[:max(c['top_k'])].tolist()}.",
                   "", f"Top five columns in {winner} (global index → zero-based group offset): "
