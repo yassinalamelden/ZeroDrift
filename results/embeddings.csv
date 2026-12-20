@@ -1,0 +1,2 @@
+timestamp,run,file_type,families,reference_files,query_files,embedding_top1,embedding_top10_vote,input_top1,input_top10_vote,most_common_family_share
+2026-12-20T14:56:30,zerodrift,Dot_Net,501,50000,10000,0.3589,0.3896,0.4218,0.4478,0.1284
