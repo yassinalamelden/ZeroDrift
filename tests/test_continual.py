@@ -1,4 +1,5 @@
 """Study controls and timing checks on a real ZeroDrift learner."""
+import csv
 from copy import deepcopy
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 
 from data.dataset import load_split
 from eval.evaluate import threshold_at_fpr
-from train import train_zerodrift
+from train import continual, train_zerodrift
 from train.continual import (RUNS, Stream, ZeroDriftLearner, load_start_model, load_stream, predict_array,
                              run_stream, start_config, week_rows)
 from train.continual_stream import draw_slices
@@ -125,3 +126,67 @@ def test_threshold_uses_recent_benign_rows_after_update(name, stream_cfg, study)
             reference.update(np.concatenate(features), np.concatenate(labels), 42, k)
         scores = reference.score(np.concatenate(benign[-2:]))
         assert blocks[k + 1]["threshold"] == threshold_at_fpr(scores, 0.01)
+
+
+def test_lgbm_random_uses_the_same_training_rows_as_random(stream_cfg, study):
+    start = start_config(stream_cfg)
+    val = load_split(start, "val")
+    learner = continual.LgbmLearner(stream_cfg, load_split(start, "train"), val)
+    threshold = threshold_at_fpr(learner.score(val.X[val.y == 0]), 0.01)
+    tree_trace, neural_trace = [], []
+    run_stream(stream_cfg, RUNS["lgbm_random"], 0.2, 42, study[1], learner, threshold, tree_trace)
+    study[0]("random", neural_trace)
+    pools = [e["pool"] for e in tree_trace if e["event"] == "update"]
+    assert len(pools) == 12
+    assert pools == [e["pool"] for e in neural_trace if e["event"] == "update"]
+
+
+def read_rows(path):
+    with path.open(newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def write_reference(cfg, weekly):
+    folder = Path(cfg["paths"]["results"]) / "weekly" / cfg["data"]["file_type"]
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "horizon_old_zerodrift.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(f, ["week", "tpr_at_1fpr", "fpr"], extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(weekly)
+
+
+def test_main_writes_block_and_weekly_rows(stream_cfg, study, monkeypatch, tmp_path):
+    write_reference(stream_cfg, study[0]("frozen")[1])
+    monkeypatch.setattr(continual, "load_config", lambda: stream_cfg)
+    monkeypatch.setattr(continual.torch.cuda, "is_available", lambda: False)
+    stream_cfg["continual"]["seeds"] = [7, 8]
+    monkeypatch.setattr("sys.argv", ["continual", "--runs", "frozen", "random", "--seeds", "42"])
+    continual.main()
+    started = set()
+    for filename, count in [("continual.csv", 12), ("continual_weekly.csv", 48)]:
+        rows = read_rows(tmp_path / "results" / filename)
+        assert len(rows) == 2 * count
+        assert [r["run"] for r in rows].count("frozen") == count
+        assert [r["run"] for r in rows].count("random") == count
+        assert {r["seed"] for r in rows} == {"42"}
+        assert {"run", "share", "delay", "seed", "block", "started", "tpr_at_1fpr", "fpr",
+                "fpr_low", "fpr_high", "labels_used"} <= rows[0].keys()
+        started.update(r["started"] for r in rows)
+    assert len(started) == 1
+
+
+def test_main_filters_by_shares(stream_cfg, monkeypatch):
+    stream_cfg["continual"]["train_shares"] = [0.1, 0.2]
+    monkeypatch.setattr(continual, "load_config", lambda: stream_cfg)
+    monkeypatch.setattr("sys.argv", ["continual", "--runs", "random", "--shares", "0.2"])
+    continual.main()
+    rows = read_rows(Path(stream_cfg["paths"]["results"]) / "continual.csv")
+    assert len(rows) == 12 and {float(r["share"]) for r in rows} == {0.2}
+
+
+def test_check_frozen_counts_files(stream_cfg, study):
+    weekly = study[0]("frozen")[1]
+    write_reference(stream_cfg, weekly)
+    assert continual.check_frozen(stream_cfg, weekly) == 0
+    weekly[3]["fpr"] += 2 / 50
+    assert continual.check_frozen(stream_cfg, weekly) == 2

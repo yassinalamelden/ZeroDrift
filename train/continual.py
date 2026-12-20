@@ -1,7 +1,12 @@
 """WP4: score each block before adapting the old-window detector."""
+import argparse
+import csv
+from copy import deepcopy
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Protocol
 
+import lightgbm as lgb
 import numpy as np
 import torch
 from sklearn.metrics import roc_auc_score
@@ -13,9 +18,11 @@ from eval.continual_stats import wilson_interval
 from eval.evaluate import rates, threshold_at_fpr, tpr_at_fpr
 from models.checkpoint import checkpoint_path, load_checkpoint, save_checkpoint
 from models.resmlp import ZeroDrift, build_model
-from train import train_zerodrift
+from train import train_lgbm, train_zerodrift
 from train.continual_stream import arrived_blocks, draw_slices, make_blocks, recalibrate
 from train.drift_horizon import test_parts, window_config, window_scaler
+from utils.config import REPO_ROOT, apply_overrides, load_config
+from utils.results import log_metrics
 from utils.seed import set_seed
 
 
@@ -244,3 +251,108 @@ def run_stream(cfg: dict, spec: RunSpec, share: float, seed: int, stream: Stream
         if spec.updates or spec.recalibrate:
             threshold = _update(c, spec, stream, learner, seed, k, training, calibration, threshold, trace)
     return blocks, weekly
+
+
+class LgbmLearner(Learner):
+    """Refit the tree baseline on the start window and all arrived training rows."""
+
+    def __init__(self, cfg: dict, base: Split, val: Split):
+        self.cfg, self.base, self.val = cfg, base, val
+        self.model = self._fit(base.X, base.y, cfg["seed"])
+
+    def _fit(self, X: np.ndarray, y: np.ndarray, seed: int) -> lgb.Booster:
+        """Bin validation against the fresh training set and monitor it during fitting."""
+        cfg = {**self.cfg, "seed": seed}
+        options = {"categorical_feature": train_lgbm.CATEGORICAL, "params": train_lgbm.lgbm_params(cfg)}
+        train = lgb.Dataset(X, y, **options).construct()
+        val = lgb.Dataset(self.val.X, self.val.y, reference=train, **options).construct()
+        return train_lgbm.fit(cfg, train, val)
+
+    def score(self, X_raw: np.ndarray) -> np.ndarray:
+        """Predict on raw features, including an empty benign calibration slice."""
+        if not len(X_raw):
+            return np.empty(0, dtype=np.float64)
+        return train_lgbm.predict(self.model, X_raw)
+
+    def update(self, X_raw: np.ndarray, y: np.ndarray, seed: int, block: int) -> None:
+        """Replace the booster with a fresh fit on the base plus the current pool."""
+        X = np.concatenate((self.base.X, X_raw))
+        labels = np.concatenate((self.base.y, y))
+        self.model = self._fit(X, labels, seed)
+
+
+def check_frozen(cfg: dict, week_rows: list[dict]) -> int:
+    """Count the largest weekly disagreement with the old-window horizon experiment."""
+    path = REPO_ROOT / cfg["paths"]["results"] / "weekly" / cfg["data"]["file_type"] / "horizon_old_zerodrift.csv"
+    with path.open(newline="") as f:
+        reference = {int(row["week"]): row for row in csv.DictReader(f)}
+    observed = {row["week"]: row for row in week_rows if row["run"] == "frozen"}
+    largest = 0
+    for split in load_stream(cfg).splits:
+        weeks = split.meta["week"].to_numpy()
+        for week in np.unique(weeks):
+            labels = split.y[weeks == week]
+            malware = int(np.count_nonzero(labels))
+            for metric, count in (("tpr_at_1fpr", malware), ("fpr", len(labels) - malware)):
+                gap = abs(observed[week][metric] - float(reference[week][metric]))
+                largest = max(largest, round(gap * count))
+    return largest
+
+
+def _write_rows(cfg, rows, filename, started):
+    """Append each result with the timestamp shared by this invocation."""
+    path = REPO_ROOT / cfg["paths"]["results"] / filename
+    for row in rows:
+        log_metrics(path, row["run"], row, file_type=cfg["data"]["file_type"], started=started,
+                    share=row["share"], delay=row["delay"], seed=row["seed"])
+
+
+def _combinations(cfg, args):
+    """Yield each selected arm with its eligible training shares and seeds."""
+    seeds = args.seeds or cfg["continual"]["seeds"]
+    for name in args.runs:
+        spec = RUNS[name]
+        selected_seeds = seeds[:1] if name in ("frozen", "lgbm_random") else seeds
+        for share in run_shares(cfg, spec):
+            if args.shares is None or share in args.shares:
+                for seed in selected_seeds:
+                    yield spec, share, seed
+
+
+def main() -> None:
+    """Run selected study arms and append block and weekly metrics."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runs", nargs="+", choices=RUNS, default=list(RUNS))
+    parser.add_argument("--shares", nargs="+", type=float)
+    parser.add_argument("--seeds", nargs="+", type=int)
+    parser.add_argument("--set", nargs="+", default=[], metavar="KEY=VALUE")
+    args = parser.parse_args()
+    started = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    cfg = apply_overrides(load_config(), args.set)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    stream = load_stream(cfg)
+    start = start_config(cfg)
+    base = load_split(start, "train")
+    neural_start = None
+    for spec, share, seed in _combinations(cfg, args):
+        if spec.model == "lgbm":
+            val = load_split(start, "val")
+            learner = LgbmLearner(cfg, base, val)
+            threshold = threshold_at_fpr(learner.score(val.X)[val.y == 0], 0.01)
+        else:
+            if neural_start is None:
+                neural_start = load_start_model(cfg, device)
+            model, scaler, threshold = neural_start
+            learner = ZeroDriftLearner(cfg, deepcopy(model), scaler, device, base)
+        blocks, weekly = run_stream(cfg, spec, share, seed, stream, learner, threshold)
+        if spec.name == "frozen" and list(cfg["continual"]["stream_weeks"]) == [17, 64]:
+            gap = check_frozen(cfg, weekly)
+            print(f"check_frozen: largest gap = {gap} files")
+            if gap > 2:
+                raise SystemExit("Frozen gap exceeds 2 files")
+        _write_rows(cfg, blocks, "continual.csv", started)
+        _write_rows(cfg, weekly, "continual_weekly.csv", started)
+
+
+if __name__ == "__main__":
+    main()
