@@ -64,9 +64,29 @@ Our LightGBM is trained on the same weeks as ZeroDrift, with the settings publis
 
 **LightGBM is better on every metric, for both file types.** It also leads in each of the 12 test weeks. The gap at 1% FPR is 4.7 percentage points on .NET and 1.2 on Win64. Win64 has twice as many training files, which may explain part of the difference, but the two file types also differ in other ways.
 
-**We see no steady decline over the 12 test weeks.** On .NET, both models drop in week 59 (ZeroDrift to 0.8292, LightGBM to 0.9004) and then recover. On Win64, ZeroDrift stays between 0.9550 and 0.9826. Twelve weeks may be too short to show how these models age.
+**We see no steady decline over the 12 test weeks.** On .NET, both models drop in week 59 (ZeroDrift to 0.8292, LightGBM to 0.9004) and then recover. On Win64, ZeroDrift stays between 0.9550 and 0.9826. Twelve weeks may be too short to show how these models age, so we also ran a longer experiment.
 
 **The challenge set remains hard.** At the validation threshold, ZeroDrift misses about a quarter of the .NET challenge files and more than half of the Win64 ones. These files were not detected by any antivirus product when they were first scanned [2].
+
+## How the models age over a year
+
+We trained both models on .NET weeks 1-12 and tested them on weeks 17-64, with weeks 13-16 for validation. These old models also have less training data than our main models. To separate the two effects, we trained a second pair on weeks 37-48, a window of the same size, and compared both pairs on weeks 53-64. The settings are those of the main experiment.
+
+| Training weeks | Test weeks | ZeroDrift: TPR at 1% FPR | LightGBM: TPR at 1% FPR | ZeroDrift: FPR at the validation threshold | LightGBM: FPR at the validation threshold |
+|---|---|---|---|---|---|
+| 1-12 | 17-28 | 0.9372 | **0.9630** | **0.0156** | 0.0165 |
+| 1-12 | 29-40 | **0.7420** | 0.7335 | **0.0542** | 0.0630 |
+| 1-12 | 41-52 | 0.7633 | **0.8063** | **0.0516** | 0.0594 |
+| 1-12 | 53-64 | 0.8459 | **0.8811** | **0.0387** | 0.0451 |
+| 37-48 | 53-64 | 0.8912 | **0.9459** | 0.0148 | **0.0137** |
+
+**Both models age.** On weeks 53-64, the models trained on recent weeks catch more malware at 1% FPR than the old ones: 4.5 percentage points more for ZeroDrift and 6.5 for LightGBM. This holds in each of the 12 weeks.
+
+**The decline is not steady.** The old models hold up for about three months, drop sharply in week 31, and partly recover towards the end.
+
+**Ageing shows up as false alarms.** With the threshold fixed on validation, the old models still catch at least 95% of malware in every block of weeks. However, they flag up to 5.4% (ZeroDrift) and 6.3% (LightGBM) of clean files, against a target of 1%. A detector in use would therefore need its threshold checked, and the model updated, as time passes.
+
+**ZeroDrift does not age clearly better than LightGBM.** The old ZeroDrift raises slightly fewer false alarms, but it also catches slightly less malware at that threshold.
 
 ## Discussion and limits
 
@@ -76,6 +96,7 @@ These limits apply to the results:
 
 - Each result is one run with one seed, so we have no error bars. Small differences between tuning runs should not be read as real improvements.
 - The validation weeks were used to choose the settings, the epoch and the threshold, so validation scores are slightly optimistic. The test results are the ones to rely on.
+- The year-long experiment covers .NET only, with one old and one recent window.
 - We tuned ZeroDrift with six runs and used the published settings for LightGBM. Tuning LightGBM could widen the gap.
 
 ## References

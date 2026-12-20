@@ -66,6 +66,10 @@ train:
   amp: true                  # mixed precision on GPU
   cache_on_gpu: true         # about 1.4 GB of GPU memory for Dot_Net, 2.7 GB for Win64
 
+drift_horizon:               # two training windows of the same size, one old and one recent
+  old: {train_weeks: [1, 12], val_weeks: [13, 16], test_weeks: [17, 64]}
+  recent: {train_weeks: [37, 48], val_weeks: [49, 52], test_weeks: [53, 64]}
+
 supcon:                      # WP4
   enabled: false
   lambda: 0.5                # sweep 0.1, 0.5, 1.0
