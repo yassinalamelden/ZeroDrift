@@ -77,3 +77,9 @@
 - **Why:** the three minors parked by the final re-review
 - **Verify:** `.venv/Scripts/python -m pytest tests/test_continual_stats.py -q` -> 23 passed; no CR bytes in the committed log
 - **Next:** Nour pushes feat/wp4-continual and opens the PR
+
+## 2026-12-20 22:00 · Claude Code (sonnet) · Live progress for the continual run
+- **Changed:** train/continual.py (plan line, per-combination header with time and ETA, per-block metric line and update time, weeks 33-64 headline per combination, fine-tune tqdm bar, final next-step hint); train/train_lgbm.py (`fit(..., leave=True)`, LightGBM refits pass `leave=False`); tests/test_continual.py (two print tests); train/README.md
+- **Why:** the 2-hour run printed almost nothing for ZeroDrift arms and flooded the screen with a 500-round bar per LightGBM refit
+- **Verify:** tests/test_continual.py and tests/test_train_lgbm.py pass; full suite run; printing reads already computed values, so numbers, RNG and CSV rows are untouched
+- **Next:** Nour starts `python -m train.continual` and watches the terminal
