@@ -12,7 +12,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import polars as pl
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
-from matplotlib.ticker import PercentFormatter
+from matplotlib.ticker import MultipleLocator, PercentFormatter
 
 from utils.config import REPO_ROOT, load_config
 
@@ -132,6 +132,132 @@ def tuning_loss(results: Path) -> plt.Figure:
     return fig
 
 
+def data_overview(results: Path) -> plt.Figure:
+    """For each file type with a data report: class balance and family labels per week, and the most common families."""
+    types = [t for t in TYPES if (results / "data_report" / t / "weekly.csv").exists()]
+    fig, axes = plt.subplots(len(types), 2, figsize=(9, 3.1 * len(types)), squeeze=False)
+    spans = {"train": BLUE, "val": AQUA, "test": ORANGE}
+    for (a, b), file_type in zip(axes, types):
+        w = pl.read_csv(results / "data_report" / file_type / "weekly.csv")
+        families = pl.read_csv(results / "data_report" / file_type / "families.csv")
+        for split, color in spans.items():
+            weeks = w.filter(pl.col("split") == split)["week"]
+            if len(weeks):
+                a.axvspan(weeks.min() - 0.5, weeks.max() + 0.5, color=color, alpha=0.08, lw=0)
+        a.plot(w["week"], w["family_share"], color=INK)
+        a.set(title=f"{TYPES[file_type]}: malware with a family label", ylim=(0, 1), xlim=(0.5, w["week"].max() + 0.5),
+              xticks=[1, 17, 33, 49, 64])
+        a.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+        balance = w.filter(pl.col("split") != "test")
+        low, high = balance.select(pl.min_horizontal(pl.col("benign").min(), pl.col("malicious").min())).item(), \
+            balance.select(pl.max_horizontal(pl.col("benign").max(), pl.col("malicious").max())).item()
+        each = f"{low:,}" if low == high else f"{low:,}-{high:,}"
+        a.text(1.5, 0.05, f"Weeks {balance['week'].min()}-{balance['week'].max()}: {each} clean + {each} malware a week",
+               color=MUTED, fontsize=8.5)
+
+        totals = {s: max(1, int(families[s].sum())) for s in ("train", "test")}  # all malware, with or without a family
+        top = families.filter(pl.col("family") != "(no family label)").head(8)
+        ys = range(len(top))
+        b.barh([y - 0.19 for y in ys], top["train"] / totals["train"], 0.36, color=BLUE, label="Training weeks")
+        b.barh([y + 0.19 for y in ys], top["test"] / totals["test"], 0.36, color=ORANGE, label="Test weeks")
+        b.set(title="Most common families", xlabel="Share of all malware", yticks=list(ys))
+        b.set_yticklabels(top["family"], fontsize=9)
+        b.tick_params(axis="y", colors=INK)
+        b.invert_yaxis()
+        b.grid(axis="x")
+        b.grid(axis="y", visible=False)
+        largest = max((top["train"] / totals["train"]).max(), (top["test"] / totals["test"]).max())
+        b.xaxis.set_major_locator(MultipleLocator(0.05 if largest > 0.12 else 0.02))
+        b.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+        b.legend(loc="lower right", fontsize=8.5)
+    axes[-1, 0].set_xlabel("Week (shaded: training, validation, test)")
+    fig.tight_layout(h_pad=1.5, w_pad=2)
+    return fig
+
+
+def embedding_map(results: Path, file_type: str = "Dot_Net", run: str = "zerodrift") -> plt.Figure:
+    """Small multiples of the UMAP map: one panel per common family, then clean vs malware, then the challenge set."""
+    m = pl.read_csv(results / "embedding_map" / file_type / f"{run}.csv", schema_overrides={"family": pl.String})
+    train, challenge = m.filter(pl.col("split") == "train"), m.filter(pl.col("split") == "challenge")
+    families = [g for g in train["group"].unique(maintain_order=True) if g not in ("benign", "other malware")]
+    fig, axes = plt.subplots(2, 5, figsize=(9, 4.3), sharex=True, sharey=True)
+    background = {"color": "#d9d9d9", "s": 1.5, "lw": 0, "rasterized": True}
+
+    def panel(ax, title: str) -> None:
+        ax.scatter(train["x"], train["y"], **background)
+        ax.set_title(title, fontsize=9)
+        ax.set(xticks=[], yticks=[])
+        ax.grid(False)
+
+    for ax, name in zip(axes.flat, families):
+        part = train.filter(pl.col("group") == name)
+        panel(ax, f"{name} ({len(part):,})")
+        ax.scatter(part["x"], part["y"], s=2.5, lw=0, color=BLUE, rasterized=True)
+    ax = axes.flat[len(families)]
+    panel(ax, "Clean and malware")
+    for label, color, name in ((0, AQUA, "Clean"), (1, BLUE, "Malware")):
+        part = train.filter(pl.col("label") == label)
+        ax.scatter(part["x"], part["y"], s=1.5, lw=0, color=color, label=name, rasterized=True)
+    ax.legend(loc="upper left", fontsize=7.5, markerscale=5, handletextpad=0.1, borderaxespad=0.1)
+    ax = axes.flat[len(families) + 1]
+    panel(ax, "Challenge files")
+    for flagged, color, name in ((True, BLUE, "Caught"), (False, ORANGE, "Missed")):
+        part = challenge.filter(pl.col("flagged") == flagged)
+        ax.scatter(part["x"], part["y"], s=7, lw=0.4, ec="white", color=color, label=f"{name} ({len(part)})")
+    ax.legend(loc="upper left", fontsize=7.5, markerscale=1.5, handletextpad=0.1, borderaxespad=0.1)
+    for extra in axes.flat[len(families) + 2 :]:
+        extra.axis("off")
+    fig.tight_layout(h_pad=0.6, w_pad=0.4)
+    return fig
+
+
+def challenge_threshold(results: Path, file_type: str = "Dot_Net") -> plt.Figure:
+    """Malware caught when more false alarms are allowed, on the challenge set and on the test weeks."""
+    curve = pl.read_csv(results / "error_analysis" / file_type / "threshold_curve.csv")
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.4), sharey=True)
+    for ax, (metric, title) in zip(axes, {"challenge_detection": "Challenge malware caught", "test_tpr": "Test malware caught"}.items()):
+        for run, (name, color) in MODELS.items():
+            part = curve.filter(pl.col("model") == run)
+            if len(part):
+                ax.plot(part["val_fpr"], part[metric], color=color, marker="o", ms=5, label=name)
+        ax.axvline(0.01, color=MUTED, lw=1.5, ls=(0, (4, 2.7)), zorder=1)
+        ax.text(0.0108, 0.62, "Our threshold\n1% FPR", color=MUTED, fontsize=9, va="bottom")
+        ax.set(title=title, xscale="log", xlabel="False alarms allowed on the validation weeks", ylim=(0.6, 1.01))
+        ax.set_xticks([0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1], ["0.1%", "0.2%", "0.5%", "1%", "2%", "5%", "10%"])
+        ax.xaxis.set_minor_locator(plt.NullLocator())
+        ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    axes[0].set_ylabel("Axis starts at 60%")
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="upper center", ncols=2)
+    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    return fig
+
+
+def challenge_groups(results: Path, file_type: str = "Dot_Net") -> plt.Figure:
+    """Share of challenge files caught in each group, for both models. The file count is next to each group."""
+    groups = pl.read_csv(results / "error_analysis" / file_type / "groups.csv")
+    titles = {"av_group": "Antivirus engines that detect it today", "family_known": "Family label",
+              "signature": "Digital signature", "period": "When it was first seen"}
+    fig, axes = plt.subplots(2, 2, figsize=(9, 5.2), sharex=True)
+    for ax, (grouping, title) in zip(axes.flat, titles.items()):
+        part = groups.filter(pl.col("grouping") == grouping)
+        names = [f"{g} ({n})" for g, n in zip(part["group"], part["files"])]
+        for i, (run, (name, color)) in enumerate(MODELS.items()):
+            if f"detected_{run}" not in part.columns:
+                continue
+            bars = ax.barh([y + (i - 0.5) * 0.38 for y in range(len(part))], part[f"detected_{run}"], 0.36, color=color, label=name)
+            ax.bar_label(bars, labels=[f"{100 * v:.0f}%" for v in part[f"detected_{run}"]], padding=2, fontsize=8)
+        ax.set(title=title, yticks=range(len(part)), xlim=(0, 1.12), xticks=[0, 0.25, 0.5, 0.75, 1])
+        ax.set_yticklabels(names, fontsize=8.5)
+        ax.tick_params(axis="y", colors=INK)
+        ax.invert_yaxis()
+        ax.grid(axis="x")
+        ax.grid(axis="y", visible=False)
+        ax.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="upper center", ncols=2)
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    return fig
+
+
 def box(ax, x: float, y: float, w: float, h: float, title: str, text: str = "", color: str = BLUE, dashed: bool = False) -> None:
     """A diagram box: tinted fill, colored edge, dark text."""
     for face, alpha, edge in ((color, 0.13, "none"), ("none", 1, color)):
@@ -241,6 +367,8 @@ def draw_all(cfg: dict, results: Path, out: Path) -> list[Path]:
             "workflow": workflow(cfg), "model_architecture": model_architecture(cfg), "time_split": time_split(cfg),
             "training_curves_dotnet": training_curves(results), "tuning_loss_dotnet": tuning_loss(results),
             "main_results": main_results(results), "weekly_results": weekly_results(results), "drift_year": drift_year(results),
+            "embedding_map": embedding_map(results), "challenge_threshold": challenge_threshold(results),
+            "challenge_groups": challenge_groups(results), "data_overview": data_overview(results),
         }
         for name, fig in figures.items():
             fig.savefig(out / f"{name}.png", dpi=200, facecolor="white")
