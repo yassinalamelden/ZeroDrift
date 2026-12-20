@@ -3,6 +3,7 @@
     python -m train.train_lgbm              # train on weeks 1-48, then evaluate
     python -m train.train_lgbm --rounds 10  # quick timing check: nothing is saved
     python -m train.train_lgbm --official   # evaluate the published EMBER2024 model, no training
+    python -m train.train_lgbm --set data.file_type=Win64   # any of these on the Win64 files
 
 Trees do not need scaled inputs, so both use the raw features.
 """
@@ -16,7 +17,7 @@ from tqdm import tqdm
 
 from data.dataset import load_split
 from eval.evaluate import SPLITS, evaluate_run, save_scores
-from utils.config import REPO_ROOT, load_config
+from utils.config import REPO_ROOT, apply_overrides, load_config
 from utils.progress import Stages
 
 OFFICIAL_REPO = "joyce8/EMBER2024-benchmark-models"
@@ -76,11 +77,12 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--official", action="store_true", help="evaluate the published model instead of training")
     group.add_argument("--rounds", type=int, help="train only this many rounds to check the speed; saves nothing")
+    parser.add_argument("--set", nargs="+", default=[], metavar="KEY=VALUE", help="change settings for this run")
     args = parser.parse_args()
     if args.rounds is not None and args.rounds < 1:
         parser.error("--rounds must be at least 1")
 
-    cfg = load_config()
+    cfg = apply_overrides(load_config(), args.set)
     print(f"LightGBM on {cfg['data']['file_type']}")
     if args.rounds:
         stages = Stages(["Prepare data", "Train"])

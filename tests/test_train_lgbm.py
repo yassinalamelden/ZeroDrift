@@ -1,7 +1,10 @@
+import sys
+
 import numpy as np
 import polars as pl
 import pytest
 
+import train.train_lgbm as tl
 from data.dataset import load_split
 from eval.evaluate import evaluate_run
 from train.train_lgbm import fit, model_path, predict, prepare, score
@@ -50,6 +53,16 @@ def test_models_are_kept_per_file_type(cfg):
     dot_net = model_path(cfg)
     cfg["data"]["file_type"] = "Win64"
     assert model_path(cfg) != dot_net
+
+
+def test_set_option_switches_the_file_type(cfg, monkeypatch, tmp_path):
+    (tmp_path / "processed" / "Dot_Net").rename(tmp_path / "processed" / "Win64")
+    monkeypatch.setattr(tl, "load_config", lambda: cfg)
+    monkeypatch.setattr(sys, "argv", ["train_lgbm", "--set", "data.file_type=Win64"])
+    monkeypatch.setattr(tl, "REPO_ROOT", tmp_path)  # main prints the model path relative to it
+    tl.main()
+    assert (tmp_path / "checkpoints" / "Win64" / "lgbm.model").exists()
+    assert "Win64" in (tmp_path / "results" / "baselines.csv").read_text()
 
 
 def test_stages_show_what_is_done_and_left(capsys):
