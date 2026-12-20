@@ -64,11 +64,11 @@ def change_gain(frame, gain):
 
 
 def test_compare_detects_a_real_gain(weekly):
-    data = change_gain(weekly, 0.05 + 0.001 * (pl.col("week") % 2))
+    data = change_gain(weekly, 0.05 + 0.001 * (((pl.col("week") - 33) // 4) % 2))
     result = compare(data, RANDOM, FROZEN, "tpr_at_1fpr", "after")
     assert result["weeks"] == 32
     assert result["diff"] == pytest.approx(0.0505)
-    assert result["ci_low"] > 0
+    assert 0 < result["ci_low"] < result["ci_high"]
 
 
 def test_compare_identical_runs(weekly):
@@ -161,3 +161,27 @@ def test_cli_replaces_partial_results_with_completed_runs(weekly, tmp_path, monk
     assert comparison.filter(a="random/0.025/0", b="frozen/0/0", metric="tpr_at_1fpr",
                              period="after")["real"].item()
     assert pl.read_csv(results / "continual_summary.csv").height == len(KEYS) * 3
+
+
+def test_bootstrap_resamples_update_blocks():
+    series = np.tile([1, 1, 1, 1, 0, 0, 0, 0], 4)
+    assert block_bootstrap(series) == pytest.approx((0.125, 0.875))
+
+
+def test_holm_rejects_nan():
+    with pytest.raises(ValueError, match="NaN"):
+        holm([0.2, float("nan"), 0.01])
+
+
+@pytest.mark.parametrize("invalid", [None, float("nan")], ids=["null", "nan"])
+def test_main_identifies_invalid_metric(weekly, tmp_path, monkeypatch, invalid):
+    monkeypatch.chdir(tmp_path)
+    results = tmp_path / "results"
+    results.mkdir()
+    rows = weekly.filter(run="random", share=0.025, seed=42).with_columns(
+        pl.when(pl.col("week") == 35).then(invalid).otherwise(pl.col("roc_auc")).alias("roc_auc")
+    )
+    rows.write_csv(results / "continual_weekly.csv")
+    rows.drop("week").head(1).write_csv(results / "continual.csv")
+    with pytest.raises(ValueError, match=r"roc_auc.*run=random.*share=0\.025.*seed=42.*week=35"):
+        main()

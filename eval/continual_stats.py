@@ -1,8 +1,8 @@
 """Compare continual updates on the same calendar weeks.
 
 First average each week's scores across seeds. Subtract the two runs week by
-week so easy and difficult weeks are paired. To measure uncertainty, draw
-whole four-week blocks with replacement: the same model scored each block.
+week so easy and difficult weeks are paired. We use a non-overlapping block bootstrap with blocks aligned to the
+4-week update blocks, so no resampled block straddles two models.
 Wilcoxon ranks weekly differences and does not account for this dependence.
 Holm adjusts the primary p-values for testing several claims together.
 """
@@ -119,6 +119,8 @@ def compare(weekly: pl.DataFrame, a: Key, b: Key, metric: str, period: str) -> d
 
 def holm(p: list[float]) -> list[float]:
     """Adjust from smallest p upward, preserving monotonicity and input order."""
+    if np.isnan(p).any():
+        raise ValueError("Holm adjustment received a NaN p-value")
     adjusted = [0.0] * len(p)
     previous = 0.0
     for rank, index in enumerate(np.argsort(p)):
@@ -240,12 +242,25 @@ def run_checks(weekly: pl.DataFrame, results: Path) -> pl.DataFrame:
     return pl.DataFrame(rows, schema=dict(check=pl.Int64, passed=pl.Boolean, detail=pl.String))
 
 
+def _validate_metrics(weekly):
+    """Report the first incomplete observation before computing any statistics."""
+    invalid = [pl.col(m).is_null() | pl.col(m).is_nan() for m in METRICS]
+    first = weekly.filter(pl.any_horizontal(invalid)).head(1)
+    if first.height:
+        row = first.row(0, named=True)
+        metric = next(m for m in METRICS if row[m] is None or np.isnan(row[m]))
+        context = ", ".join(f"{key}={row[key]}" for key in ("run", "share", "seed", "week"))
+        raise ValueError(f"Missing or NaN metric {metric}: {context}")
+
+
 def main():
     """Rebuild all three tables from the latest completed inputs."""
     results = Path("results")
-    weekly = pl.read_csv(results / "continual_weekly.csv")
+    weekly = pl.read_csv(results / "continual_weekly.csv",
+                         schema_overrides={metric: pl.Float64 for metric in METRICS})
     blocks = results / "continual.csv"
     weekly = latest_runs(weekly, pl.read_csv(blocks) if blocks.exists() else weekly.clear())
+    _validate_metrics(weekly)
     comparisons = compare_all(weekly)
     checks = run_checks(weekly, results)
     summarize(weekly).write_csv(results / "continual_summary.csv")

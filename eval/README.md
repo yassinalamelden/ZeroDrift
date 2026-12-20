@@ -50,6 +50,6 @@ The four primary comparisons all use the after period and a 2.5% training share 
 3. Uncertainty versus random on TPR at 1% FPR.
 4. One-block-delayed random versus immediate random on TPR at 1% FPR.
 
-Each comparison pairs the two seed-averaged scores for the same week. The 95% interval uses 10,000 draws of whole four-week update blocks. The secondary Wilcoxon p-value treats weeks as independent. For exploratory comparisons, `real` means the interval excludes zero. Primary comparisons also require a Holm-adjusted p-value below 0.05. A partial run adjusts for the available primary comparisons and prints which are missing.
+Each comparison pairs the two seed-averaged scores for the same week. The 95% interval uses 10,000 draws from a non-overlapping block bootstrap with blocks aligned to the 4-week update blocks, so no resampled block straddles two models. The secondary Wilcoxon p-value treats weeks as independent. For exploratory comparisons, `real` means the interval excludes zero. Primary comparisons also require a Holm-adjusted p-value below 0.05. A partial run adjusts for the available primary comparisons and prints which are missing.
 
 Check 5 gives each seed-week equal weight when counting Wilson intervals that cover 1% and measuring the spread of weekly realized FPR. The reference spread is 0.0045 in FPR units. Check 6 uses weeks 53–64. Its `gap_closed` divides the gain over frozen by the recent model's gain over frozen. A value of 0.5 means half the gap closed. A zero reference gap gives a null fraction.

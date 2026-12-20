@@ -216,8 +216,7 @@ points instead of 12.
 - Per run: mean over seeds of the weekly average (area under time) of each metric, per period and overall, with
   the std over seeds.
 - **Paired comparisons:** the weekly difference between two runs (each averaged over its seeds), with a 95%
-  interval from a moving-block bootstrap that resamples whole 4-week blocks (weeks inside a block share a model,
-  so they are not independent), 10,000 resamples, seed 0. A Wilcoxon signed-rank p-value over the weeks is
+  interval from a non-overlapping block bootstrap with blocks aligned to the 4-week update blocks, so no resampled block straddles two models, 10,000 resamples, seed 0. A Wilcoxon signed-rank p-value over the weeks is
   reported as secondary, with that caveat.
 - **Four primary comparisons, fixed now, Holm-corrected together:**
   1. `random` 2.5% vs `frozen`, after, TPR at 1% FPR
@@ -240,7 +239,7 @@ points instead of 12.
    at 1%, so their FPRs differ by less than the noise floor. A break counts only if the lower run beats the higher
    one with an interval that excludes zero; that is treated as a bug until shown otherwise.
 3. **Gains follow the shock:** for `random` 2.5% vs `frozen`, the gain in TPR at 1% FPR *after* must exceed the
-   gain *before* (moving-block bootstrap interval of the difference of the two period means excludes zero). A
+   gain *before* (the interval for the difference of the two period means must exclude zero, using a non-overlapping block bootstrap with blocks aligned to the 4-week update blocks, so no resampled block straddles two models). A
    pre-shock gain is not a bug (slow drift is plausible); it is reported as a finding.
 4. **Shuffled labels hurt:** `shuffled_labels` must score below `random` at 2.5% on post-shock blocks.
 5. **Calibration check:** for every labeling run, the realized FPR on each next block, with its Wilson interval,
@@ -304,7 +303,7 @@ plot styling within the repo's look, how raw fields are flattened for the FP pro
   after 17 differs from weeks 1-12, so updates on shuffled data would still help).
 - Intervention: neutralize to the weeks 1-12 mean; all 12 groups tested (stage A), then top-k columns inside
   the top group against 20 random k-column sets from that group (stage B).
-- Statistics per week with a moving-block bootstrap (4-week blocks); periods before = 17-24, after = 33-64;
+- Statistics per week with a non-overlapping block bootstrap with blocks aligned to the 4-week update blocks, so no resampled block straddles two models; periods before = 17-24, after = 33-64;
   four primary comparisons, Holm-corrected; everything else exploratory.
 - Checks 2-3 use threshold-free metrics; FPR at the threshold is judged by the calibration check.
 - Before/after windows for the cause analysis: weeks 1-12 vs 31-40.
