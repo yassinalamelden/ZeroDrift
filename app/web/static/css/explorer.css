@@ -20,8 +20,10 @@
 .sample .p { font: 400 16px var(--mono); color: var(--text); text-align: right; }
 .badge { display: inline-block; padding: 4px 8px; border: 1px solid currentColor; border-radius: var(--r-sm); font: 500 11px var(--mono); letter-spacing: .08em;
   text-transform: uppercase; white-space: nowrap; }
-.badge.missed, .badge.false-alarm { color: var(--danger); background: rgba(255, 92, 92, .08); }
-.badge.caught { color: var(--accent); background: rgba(94, 255, 136, .06); }
+/* badges keep a dark fill so the text stays readable on the selected (green) row too */
+.badge { background: var(--bg); }
+.badge.missed, .badge.false-alarm { color: var(--danger); background: #1f1a1c; }
+.badge.caught { color: var(--accent); background: #0f2119; }
 .badge.correct, .badge.scored { color: var(--muted); }
 .list-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; font-size: 12px; }
 

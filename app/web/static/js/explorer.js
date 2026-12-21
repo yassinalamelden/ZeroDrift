@@ -8,8 +8,14 @@
   const OUT = { missed: "Missed", caught: "Caught", "false alarm": "False alarm", correct: "Clean", scored: "Scored" };
   const DOT = { missed: "#ff5c5c", caught: "#5eff88", "false alarm": "#ff5c5c", correct: "#7e9a94", scored: "#7e9a94" };
 
+  // Error state: the detail card says what failed instead of staying on "Loading".
+  const fail = (what, e) => {
+    $("#d-name").textContent = what;
+    $("#d-decision").textContent = `${e.message}. Check that the server is running (python -m app.web.server) and reload the page.`;
+    $("#sample-list").replaceChildren();
+  };
   let info;
-  try { info = await api("/api/info"); } catch (e) { toast(`Could not reach the model: ${e.message}`); return; }
+  try { info = await api("/api/info"); } catch (e) { fail("Could not reach the model", e); return; }
   const thr = info.threshold;
 
   // The map loads in the background; the file shows first.
@@ -147,5 +153,5 @@
   // ---------- start with a real file loaded ----------
   const q = new URLSearchParams(location.search);
   if (q.get("split") && q.get("row") !== null) { await loadList(false); await open(q.get("split"), +q.get("row")); }
-  else await loadList(true);
+  else await loadList(true).catch((e) => fail("Could not load the sample files", e));
 })();

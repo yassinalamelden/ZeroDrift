@@ -20,6 +20,9 @@
   ageing(site);
   continual(site);
   fails(site);
+  // Big numbers count up once when they scroll into view (spec: 900 ms, never re-triggered).
+  ["#st-gain", "#st-fpr", ".fact .big", "#age-worst", "#age-retrain", "#ba-f-tpr", "#ba-f-fpr", "#ba-u-tpr", "#ba-u-fpr", "#cause-big"]
+    .forEach((q) => $$(q).forEach(ZD.countUp));
   mapSection(site);
 
   // ---------------- hero ----------------

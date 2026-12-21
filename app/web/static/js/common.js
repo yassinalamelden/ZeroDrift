@@ -79,6 +79,23 @@ const ZD = (() => {
     io.observe(node);
   }
 
+  // Numbers count up once (900 ms) when the element is 40% in view. The final text is set first, so screen
+  // readers and reduced motion always get the real value; only the digits shown on screen are tweened.
+  function countUp(node) {
+    const final = node.textContent, nums = [...final.matchAll(/\d+(?:\.\d+)?/g)];
+    if (!nums.length) return;
+    onView(node, (instant) => {
+      if (instant) return;
+      node.setAttribute("aria-label", final);
+      const t0 = performance.now(), ease = (t) => 1 - Math.pow(1 - t, 4);
+      (function frame(now) {
+        const k = ease(Math.min(1, (now - t0) / 900));
+        node.textContent = final.replace(/\d+(?:\.\d+)?/g, (m) => { const dec = (m.split(".")[1] || "").length; return (parseFloat(m) * k).toFixed(dec); });
+        if (k < 1) requestAnimationFrame(frame); else { node.textContent = final; node.removeAttribute("aria-label"); }
+      })(t0);
+    });
+  }
+
   // Toggle groups: buttons with aria-pressed; returns the setter.
   function toggle(group, onChange) {
     const buttons = $$("button", group);
@@ -90,5 +107,5 @@ const ZD = (() => {
     return set;
   }
 
-  return { reduced, el, svg, $, $$, pct, prob, p2, pts, typeName, shortSha, api, toast, menu, reveals, onView, toggle };
+  return { reduced, el, svg, $, $$, pct, prob, p2, pts, typeName, shortSha, api, toast, menu, reveals, onView, countUp, toggle };
 })();
