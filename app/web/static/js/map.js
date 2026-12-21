@@ -4,9 +4,18 @@
 
 const MapView = (() => {
   const { el, $, prob } = ZD;
-  const COL = { clean: "rgba(126,154,148,.55)", caught: "#5eff88", missed: "#ff5c5c", train: "rgba(126,154,148,.35)", test: "rgba(200,255,217,.75)",
-    challenge: "#5eff88", dim: "rgba(126,154,148,.16)", star: "#f2a65a" };
-  const FAMILY = ["#5eff88", "#f2a65a", "#7cc4ff", "#ff8fb1", "#ffd166", "#b69cff", "#56e0d0", "#ff5c5c"];
+  // Two palettes, one per theme; the light one is darker so points stay visible on paper.
+  const DARK = { clean: "rgba(126,154,148,.55)", caught: "#5eff88", missed: "#ff5c5c", train: "rgba(126,154,148,.35)", test: "rgba(200,255,217,.75)",
+    challenge: "#5eff88", dim: "rgba(126,154,148,.16)", star: "#f2a65a", label: "#e6f2ef", outline: "#061217",
+    family: ["#5eff88", "#f2a65a", "#7cc4ff", "#ff8fb1", "#ffd166", "#b69cff", "#56e0d0", "#ff5c5c"] };
+  const LIGHT = { clean: "rgba(83,107,102,.45)", caught: "#12a150", missed: "#d32f2f", train: "rgba(83,107,102,.3)", test: "rgba(10,125,56,.75)",
+    challenge: "#c46a00", dim: "rgba(83,107,102,.13)", star: "#c46a00", label: "#0b191b", outline: "#ffffff",
+    family: ["#12a150", "#c46a00", "#1f77d0", "#d6336c", "#8a6d00", "#6f4bd8", "#0f8f80", "#c62828"] };
+  const COL = {};
+  let FAMILY = [];
+  const palette = () => { const p = ZD.isLight() ? LIGHT : DARK; Object.assign(COL, p); FAMILY = p.family; };
+  palette();
+  window.addEventListener("zd-theme", palette);
 
   function points(data) {
     const out = [], thr = data.threshold;
@@ -70,13 +79,13 @@ const MapView = (() => {
       if (f.neighbours) f.neighbours.forEach((n, i) => {
         const [x, y] = toScreen(n.x, n.y);
         ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
-        ctx.fillStyle = "#e6f2ef"; ctx.font = "11px 'JetBrains Mono', monospace"; ctx.fillText(String(i + 1), x + 7, y - 6);
+        ctx.fillStyle = COL.label; ctx.font = "11px 'JetBrains Mono', monospace"; ctx.fillText(String(i + 1), x + 7, y - 6);
       });
       const [x, y] = toScreen(f.x, f.y);
       ctx.beginPath();
       for (let k = 0; k < 10; k++) { const rr = k % 2 ? 5 : 12, a = -Math.PI / 2 + (k * Math.PI) / 5; ctx.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a)); }
-      ctx.closePath(); ctx.fillStyle = COL.star; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#061217"; ctx.stroke();
-      ctx.fillStyle = "#f2a65a"; ctx.font = "12px 'JetBrains Mono', monospace"; ctx.fillText("this file", x + 14, y + 16);
+      ctx.closePath(); ctx.fillStyle = COL.star; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = COL.outline; ctx.stroke();
+      ctx.fillStyle = COL.star; ctx.font = "12px 'JetBrains Mono', monospace"; ctx.fillText("this file", x + 14, y + 16);
     }
     function nearest(mx, my, max = 10) {
       let best = null, bd = max * max;
@@ -87,7 +96,7 @@ const MapView = (() => {
       if (!tip) return;
       if (!p) { tip.hidden = true; return; }
       const head = p.split === "train" ? `training · ${p.label ? "malware" : "clean"} · week ${p.week}` : `${p.outcome} · ${p.split} · week ${p.week}`;
-      tip.replaceChildren(el("div", { style: `color:${p.outcome === "missed" || p.outcome === "false alarm" ? "#ff5c5c" : "#5eff88"};text-transform:uppercase;letter-spacing:.06em`, text: head }),
+      tip.replaceChildren(el("div", { style: `color:${p.outcome === "missed" || p.outcome === "false alarm" ? "var(--danger)" : "var(--accent)"};text-transform:uppercase;letter-spacing:.06em`, text: head }),
         el("div", { text: `logit ${p.logit.toFixed(2)} · P(malware) ${prob(1 / (1 + Math.exp(-p.logit)))}` }),
         el("div", { class: "t", text: `${p.family ? `family ${p.family} · ` : ""}threshold ${data.threshold.toFixed(2)} (P ${thrP.toFixed(2)})` }),
         p.split !== "train" && onOpen ? el("div", { class: "t", text: "click to open in the Explorer" }) : null);
@@ -183,6 +192,7 @@ const MapView = (() => {
     data.train.row.forEach((r, i) => trainIndex.set(r, i));
     const trainXY = (row) => { const i = trainIndex.get(row); return i === undefined ? null : { x: data.train.x[i], y: data.train.y[i] }; };
 
+    window.addEventListener("zd-theme", () => { legend(); draw(); });
     draw();
     return { draw, setFocus, trainXY };
   }

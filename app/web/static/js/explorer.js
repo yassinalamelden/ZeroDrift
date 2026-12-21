@@ -6,7 +6,7 @@
   ZD.menu();
   const state = { kind: "any file", seed: 0, current: null, list: [], map: null };
   const OUT = { missed: "Missed", caught: "Caught", "false alarm": "False alarm", correct: "Clean", scored: "Scored" };
-  const DOT = { missed: "#ff5c5c", caught: "#5eff88", "false alarm": "#ff5c5c", correct: "#7e9a94", scored: "#7e9a94" };
+  const DOT = { missed: "var(--danger)", caught: "var(--series-zd)", "false alarm": "var(--danger)", correct: "var(--grey-bar)", scored: "var(--grey-bar)" };
 
   // Error state: the detail card says what failed instead of staying on "Loading".
   const fail = (what, e) => {

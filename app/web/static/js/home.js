@@ -247,12 +247,13 @@
 
   // ---------------- where it fails ----------------
   function fails(s) {
+    const VAR = { zerodrift: "var(--series-zd)", lgbm: "var(--lgbm)" };   // CSS tokens, so the theme switch recolours them
     const bars = [];
     for (const [type, t] of Object.entries(s.results)) {
       const v = t.rows.find((r) => r.key === "challenge_detection").values;
       bars.push(el("div", { class: "ft-name", text: typeName(type) }));
       for (const m of ["zerodrift", "lgbm"]) bars.push(el("div", { class: "hbar" }, el("span", { text: Charts.NAMES[m] }),
-        el("div", { class: "track" }, el("div", { class: "fill growx", style: `width:${100 * v[m]}%;background:${Charts.C[m]}` })), el("b", { style: `color:${Charts.C[m]}`, text: pct(v[m]) })));
+        el("div", { class: "track" }, el("div", { class: "fill growx", style: `width:${100 * v[m]}%;background:${VAR[m]}` })), el("b", { style: `color:${VAR[m]}`, text: pct(v[m]) })));
     }
     $("#fail-bars").replaceChildren(...bars);
     const ch = s.challenge;
@@ -262,7 +263,7 @@
         el("div", { class: "bucket muted" }, el("span", { text: "Bucket (files)" }), el("span", {}, el("span", { class: "long", text: "ZeroDrift" }), el("span", { class: "short", text: "ZD" })), el("span", {}, el("span", { class: "long", text: "LightGBM" }), el("span", { class: "short", text: "LGBM" }))),
         ...pick.map((g) => el("div", { class: "bucket" }, el("span", { text: `${g.group === "signed" ? "digitally signed" : `antivirus today: ${g.group}`} (${g.files})` }),
           el("span", { style: g.detected_zerodrift >= g.detected_lgbm ? "font-weight:700" : "", text: pct(g.detected_zerodrift) }),
-          el("span", { style: `color:${Charts.C.lgbm};${g.detected_lgbm >= g.detected_zerodrift ? "font-weight:700" : ""}`, text: pct(g.detected_lgbm) }))));
+          el("span", { style: `color:var(--lgbm);${g.detected_lgbm >= g.detected_zerodrift ? "font-weight:700" : ""}`, text: pct(g.detected_lgbm) }))));
     } else $("#buckets").replaceChildren(el("div", { class: "label", text: "Challenge buckets · run python -m eval.error_analysis" }));
     const d = s.drift_cause;
     $("#cause-label").textContent = `Drift cause · false-alarm jump ${pct(d.baseline_fpr)} → ${pct(d.shock_fpr)}`;

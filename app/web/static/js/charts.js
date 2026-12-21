@@ -4,7 +4,12 @@
 
 const Charts = (() => {
   const { svg, el } = ZD;
-  const C = { zerodrift: "#5eff88", lgbm: "#f2a65a", grid: "#16302b", axis: "#24433d", danger: "#ff5c5c", grey: "#7e9a94", text: "#e6f2ef" };
+  // Colours come from the CSS tokens, so the charts follow the light / dark theme.
+  const C = {};
+  const palette = () => Object.assign(C, { zerodrift: ZD.css("--series-zd"), lgbm: ZD.css("--lgbm"), grid: ZD.css("--line"), axis: ZD.css("--line-2"),
+    danger: ZD.css("--danger"), grey: ZD.css("--grey-bar"), text: ZD.css("--text-2") });
+  palette();
+  window.addEventListener("zd-theme", palette);
   const NAMES = { zerodrift: "ZeroDrift", lgbm: "LightGBM" };
 
   function legend(keys) {
@@ -130,6 +135,7 @@ const Charts = (() => {
     let width = 0, drawn = false;
     const run = () => { if (box.clientWidth && box.clientWidth !== width) { width = box.clientWidth; render(drawn); drawn = true; } };
     new ResizeObserver(run).observe(box);
+    window.addEventListener("zd-theme", () => { if (drawn) render(true); });
     return () => { width = 0; render(true); width = box.clientWidth; };
   }
 

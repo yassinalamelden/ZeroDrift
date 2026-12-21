@@ -42,6 +42,7 @@ const ZD = (() => {
 
   // Mobile menu: a full-screen overlay, closed by its button, a link or Escape.
   function menu() {
+    theme();
     const open = $("#menu-open"), box = $("#menu"), close = $("#menu-close");
     if (!open || !box) return;
     const set = (on) => {
@@ -96,6 +97,29 @@ const ZD = (() => {
     });
   }
 
+  // Light / dark theme. Dark is the design default; the choice is kept in this browser when storage works.
+  // Charts and maps listen for the "zd-theme" event and redraw with the new colours.
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const isLight = () => document.documentElement.dataset.theme === "light";
+  function theme() {
+    const buttons = $$(".theme-btn");
+    const sync = () => buttons.forEach((b) => {
+      const next = isLight() ? "dark" : "light";
+      b.setAttribute("aria-label", `Switch to the ${next} theme`);
+      b.title = `Switch to the ${next} theme`;
+      const label = b.querySelector(".t-label");
+      if (label) label.textContent = next;
+    });
+    buttons.forEach((b) => b.addEventListener("click", () => {
+      const light = !isLight();
+      if (light) document.documentElement.dataset.theme = "light"; else delete document.documentElement.dataset.theme;
+      try { localStorage.setItem("zd-theme", light ? "light" : "dark"); } catch (e) { /* storage off: the choice lasts for this page */ }
+      sync();
+      window.dispatchEvent(new Event("zd-theme"));
+    }));
+    sync();
+  }
+
   // Toggle groups: buttons with aria-pressed; returns the setter.
   function toggle(group, onChange) {
     const buttons = $$("button", group);
@@ -107,5 +131,5 @@ const ZD = (() => {
     return set;
   }
 
-  return { reduced, el, svg, $, $$, pct, prob, p2, pts, typeName, shortSha, api, toast, menu, reveals, onView, countUp, toggle };
+  return { reduced, el, svg, $, $$, pct, prob, p2, pts, typeName, shortSha, api, toast, menu, reveals, onView, countUp, toggle, theme, css, isLight };
 })();
