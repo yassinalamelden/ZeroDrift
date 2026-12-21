@@ -6,7 +6,7 @@ from utils.config import REPO_ROOT, load_config
 
 def test_every_figure_is_built_from_the_saved_results(tmp_path):
     paths = draw_all(load_config(), REPO_ROOT / "results", tmp_path)
-    assert len(paths) == 8
+    assert len(paths) == 12
     assert all(p.read_bytes().startswith(b"\x89PNG") and p.stat().st_size > 10_000 for p in paths)
 
 

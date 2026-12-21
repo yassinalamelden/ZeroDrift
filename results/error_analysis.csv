@@ -1,0 +1,2 @@
+timestamp,run,file_type,compare,challenge_files,detected_zerodrift,detected_lgbm,malware_neighbours_caught,malware_neighbours_missed,missed_nearest_is_benign,detected_zerodrift_at_0.02fpr,detected_zerodrift_at_0.05fpr,caught_by_both_lgbm,only_zerodrift_vs_lgbm,only_lgbm,missed_by_both_lgbm
+2026-12-20T15:05:45,zerodrift,Dot_Net,lgbm,829,0.7406513872135102,0.8118214716525934,0.993485342019544,0.39953488372093027,0.5162790697674419,0.7937273823884198,0.8781664656212304,0.7261761158021713,0.014475271411338963,0.0856453558504222,0.17370325693606756
