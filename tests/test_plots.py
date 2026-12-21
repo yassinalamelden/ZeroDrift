@@ -9,7 +9,8 @@ from utils.config import REPO_ROOT, load_config
 
 
 EXISTING = {"workflow", "model_architecture", "time_split", "training_curves_dotnet",
-            "tuning_loss_dotnet", "main_results", "weekly_results", "drift_year"}
+            "tuning_loss_dotnet", "main_results", "weekly_results", "drift_year",
+            "embedding_map", "challenge_threshold", "challenge_groups", "data_overview"}
 NEW = {"continual", "label_budget", "calibration", "drift_cause"}
 
 
@@ -86,7 +87,7 @@ def test_new_figures_from_small_results(study_results):
     saved = REPO_ROOT / "results"
     for name in ("zerodrift.csv", "baselines.csv"):
         copy2(saved / name, tmp_path / name)
-    for name in ("weekly", "history"):
+    for name in ("weekly", "history", "data_report", "embedding_map", "error_analysis"):
         copytree(saved / name, tmp_path / name)
 
     cause = tmp_path / "drift_cause"

@@ -24,6 +24,8 @@ ZeroDrift comes close to LightGBM on Win64 but does not beat it. Neither model s
 
 Over a longer period they do age. Trained on .NET weeks 1-12 only, both models hold up for about three months, then raise up to 5-6% false alarms instead of 1%. See [how the models age](report/model.md#how-the-models-age-over-a-year).
 
+The .NET challenge files that ZeroDrift misses land among clean training files in its embedding, and two thirds of them are missed by LightGBM too. Signed files and files that many antivirus engines detect today are the hardest. See [the error analysis](report/analysis.md#which-challenge-files-are-missed).
+
 ## Team
 
 | Member | Role | Work packages |
@@ -38,11 +40,11 @@ Over a longer period they do age. Trained on .NET weeks 1-12 only, both models h
 configs/config.yaml   all settings (change one for a single run with --set)
 utils/                fixed seeds, config, metrics to CSV, progress display
 scripts/              download_data.py (download + vectorize)
-data/                 WP1 loader + preprocessing code (zips in data/raw/, arrays in data/processed/, git-ignored)
+data/                 WP1 loader, preprocessing and data report (zips in data/raw/, arrays in data/processed/, git-ignored)
 models/               WP3 residual MLP encoder, heads, checkpoints
 train/                training scripts: LightGBM, ZeroDrift
-eval/                 evaluate.py, shared by every model, and plots.py (figures)
-app/                  Gradio demo (planned)
+eval/                 evaluate.py, shared by every model, plots.py (figures), embeddings.py and error_analysis.py (WP5)
+app/                  Gradio demo: python -m app.demo
 report/               report sections, slides, figures/
 results/              metrics CSVs (tracked) -> report tables
 tests/                run with: python -m pytest
@@ -80,6 +82,8 @@ GitHub Codespaces also works for editing and quick CPU checks: **Code -> Codespa
 ```bash
 python -m scripts.download_data --limit 50   # quick check: 50 rows per week
 python -m scripts.download_data              # full run for data.file_type in config.yaml (Dot_Net or Win64)
+python -m scripts.download_data --set data.file_type=Win64
+python -m data.report                        # files per week and the most common families
 ```
 
 | Subset | Download | Arrays | Train / test rows | Challenge rows |
@@ -100,6 +104,17 @@ python -m train.train_zerodrift          # ZeroDrift
 ```
 
 Add `--set data.file_type=Win64` to run any of these on Win64. Each one scores the test weeks and the challenge set, and adds a row to `results/`. Details are in [train/README.md](train/README.md).
+
+## Analysis and demo
+
+```bash
+python -m eval.embeddings                # family test + UMAP map of the ZeroDrift embedding
+python -m eval.error_analysis            # which challenge files are missed, and why
+python -m eval.plots                     # every figure of the report
+python -m app.demo                       # Gradio demo at http://127.0.0.1:7860
+```
+
+These need the checkpoint in `checkpoints/<file_type>/zerodrift.pt`. Details are in [eval/README.md](eval/README.md) and [app/README.md](app/README.md).
 
 ## Metrics
 

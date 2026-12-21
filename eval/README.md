@@ -26,8 +26,30 @@ The official LightGBM models were trained on weeks 1-52, which include our valid
 - [x] `evaluate.py`
 - [x] Score the official LightGBM models on our splits: `python -m train.train_lgbm --official`
 - [x] `plots.py`: every figure of the report, from the CSVs: `python -m eval.plots`
-- [ ] UMAP/t-SNE embedding map, added to `plots.py`
-- [ ] Error analysis of the missed challenge files
+- [x] `embeddings.py`: family test and UMAP embedding map of a checkpoint: `python -m eval.embeddings`
+- [x] `error_analysis.py`: which challenge files are missed, and why: `python -m eval.error_analysis`
+
+## Embedding and error analysis (WP5)
+
+```bash
+python -m eval.embeddings              # checkpoint zerodrift; --run old_window for another one, --no-map to skip UMAP
+python -m eval.error_analysis          # compares with the saved scores of train_lgbm; --compare lgbm lgbm_official
+python -m eval.plots                   # draws embedding_map, challenge_threshold and challenge_groups too
+```
+
+Both read `checkpoints/<file_type>/<run>.pt`. The logits and embeddings of every split are computed once and cached in `results/embeddings/<file_type>/<run>.npz` (git-ignored, about 170 MB for .NET). The analysis also reads `data/raw/challenge.zip` once for tags the arrays leave out: how many antivirus engines detect each file today, and whether it is signed.
+
+| Output | What it holds |
+|---|---|
+| `results/embeddings.csv` | Family test: share of test malware whose nearest training malware has the same family, in the embedding and in the scaled inputs |
+| `results/embedding_map/<file_type>/<run>.csv` | UMAP positions of a training sample, a test sample and all challenge files |
+| `results/error_analysis.csv` | Challenge files caught by each model, by both, by neither; neighbours of caught and missed files |
+| `results/error_analysis/<file_type>/groups.csv` | Detection rate by antivirus detections today, family label, signature and period |
+| `results/error_analysis/<file_type>/families.csv` | Detection rate per family |
+| `results/error_analysis/<file_type>/threshold_curve.csv` | Challenge and test detection if more false alarms are allowed |
+| `results/error_analysis/<file_type>/missed.csv` | Every challenge file ZeroDrift misses, with its tags and nearest training file |
+
+The findings are written up in [report/analysis.md](../report/analysis.md).
 
 Handoff: Day 4, evaluate.py + baseline number to beat.
 
