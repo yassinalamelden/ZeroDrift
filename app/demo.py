@@ -232,13 +232,21 @@ def map_figure(det: Detector, res: Result) -> plt.Figure | None:
     return fig
 
 
+def neighbour_table(res: Result):
+    """The nearest training files as a pandas table for Gradio. Built from plain
+    lists, because polars' to_pandas() needs pyarrow."""
+    import pandas as pd
+
+    return pd.DataFrame(res.neighbours.to_dict(as_series=False))
+
+
 def build_ui(det: Detector, summary: str = ""):
     """The Gradio page. Returned unlaunched, so it can be tested."""
     import gradio as gr
 
     def outputs(res: Result, text: str):
         label = {"malware": res.probability, "clean": 1 - res.probability}
-        return text, label, map_figure(det, res), res.neighbours.to_pandas()
+        return text, label, map_figure(det, res), neighbour_table(res)
 
     def show(split: str, row):
         try:
