@@ -1,15 +1,16 @@
-"""WP6, option 2: the ZeroDrift web app. A FastAPI server and one page of HTML, CSS and plain JavaScript.
+"""WP6: the ZeroDrift website. A FastAPI server and two pages of HTML, CSS and plain JavaScript, no build step.
 
     python -m app.web.server                        # http://127.0.0.1:8000
     python -m app.web.server --port 8080 --host 0.0.0.0
 
-The page has five tabs: the live demo, the results, drift over a year, the challenge set, and the project.
-The demo opens with four example files, shows the verdict of ZeroDrift and of LightGBM, an interactive map
-(zoom, pan, hover, click a test or challenge dot to open it) with three layers, and a slider that shows what
-allowing more false alarms would change.
+/          the story: the problem, results, drift over a year, how models age, continual learning, the
+           embedding map, where it fails, and the team. Every number comes from results/ (app/web/site_data.py).
+/explorer  pick a real test or challenge file and see what ZeroDrift and LightGBM decided, its nearest
+           training files, its place on the map, and what allowing more false alarms would change.
 
-It reuses the model and data code of app/demo.py. Safety: it reads feature vectors and feature records only,
-never a program file, and it listens on this computer only unless --host says otherwise.
+The design follows the team's Figma file (see docs in app/README.md). It reuses the model and data code of
+app/demo.py. Safety: it reads feature vectors and feature records only, never a program file, and it listens
+on this computer only unless --host says otherwise.
 """
 import argparse
 from pathlib import Path
@@ -18,9 +19,10 @@ import numpy as np
 import polars as pl
 from pydantic import BaseModel
 
-from app.demo import Detector, Result, sigmoid
+from app.demo import KINDS, Detector, Result, sigmoid
+from app.web import site_data
 from data.dataset import load_split
-from eval.embeddings import load_embeddings
+from eval.embeddings import load_embeddings, nearest
 from eval.error_analysis import saved_scores
 from eval.evaluate import rates, threshold_at_fpr
 from utils.config import REPO_ROOT, apply_overrides, load_config
@@ -28,6 +30,7 @@ from utils.config import REPO_ROOT, apply_overrides, load_config
 STATIC = Path(__file__).parent / "static"
 SEARCH_LIMIT = 50
 MAP_FAMILIES = 8
+SAMPLES = 10  # files in the Explorer list
 
 
 class Record(BaseModel):
@@ -61,6 +64,9 @@ class WebDetector:
         out = self._result(res, truth=int(meta["label"]))
         out.update(split=split, row=row, sha256=meta["sha256"], family=meta["family"], week=int(meta["week"]),
                    period=self.det.period(meta["week"]))
+        if self.det.ref_xy is not None:  # where the nearest training files sit on the map
+            idx, _ = nearest(self.det.ref_z, self.det.z[split][row][None, :], len(out["neighbours"]))
+            out["neighbour_positions"] = self.det.ref_xy[idx[0]].round(4).tolist()
         if self.lgbm is not None:
             score = float(self.lgbm[split][row])
             out["lgbm"] = {"name": "LightGBM", "probability": score, "flagged": bool(score > self.lgbm_threshold)}
@@ -140,6 +146,58 @@ class WebDetector:
             s["family"] = d.splits[s["split"]].meta["family"][s["row"]]
         return out
 
+    def outcomes(self, split: str) -> np.ndarray:
+        """caught, missed, false alarm or correct, for every file of a split, at the validation threshold."""
+        y, flagged = self.det.splits[split].y, self.det.logits[split] > self.det.threshold
+        return np.where(y == 1, np.where(flagged, "caught", "missed"), np.where(flagged, "false alarm", "correct"))
+
+    def _summary(self, split: str, row: int) -> dict:
+        meta = self.det.splits[split].meta.row(row, named=True)
+        return {"split": split, "row": row, "sha256": meta["sha256"], "family": meta["family"], "week": int(meta["week"]),
+                "truth": int(meta["label"]), "probability": sigmoid(self.det.logits[split][row]),
+                "outcome": str(self.outcomes(split)[row])}
+
+    def samples(self, kind: str = "any file", seed: int = 0, limit: int = SAMPLES) -> list[dict]:
+        """A short list of real files of one kind for the Explorer, from both splits. The same seed gives the same list."""
+        if kind not in KINDS:
+            raise ValueError(f"kind must be one of {KINDS}")
+        rng = np.random.default_rng(seed)
+        if kind == "any file":  # a mix that shows every outcome
+            plan = [("challenge", "missed malware", 3), ("challenge", "caught malware", 2), ("test", "caught malware", 2),
+                    ("test", "clean files", 2), ("test", "false alarms", 1)]
+        else:
+            plan = [(s, kind, limit) for s in ("challenge", "test")]
+        picked = []
+        for split, k, n in plan:
+            rows = self.det.candidates(split, k)
+            if len(rows):
+                picked += [(split, int(r)) for r in rng.choice(rows, min(n, len(rows)), replace=False)]
+        if kind != "any file":
+            picked = [picked[i] for i in rng.permutation(len(picked))[:limit]]
+        return [self._summary(s, r) for s, r in picked[:limit]]
+
+    def hero(self) -> list[dict]:
+        """Three real challenge files for the hero boxes: two that both models flag, one that only LightGBM flags."""
+        logits, y = self.det.logits["challenge"], self.det.splits["challenge"].y
+        named = self.det.splits["challenge"].meta["family"].is_not_null().to_numpy()
+        zd = (y == 1) & (logits > self.det.threshold)
+        out = []
+        if self.lgbm is not None:
+            lg = self.lgbm["challenge"] > self.lgbm_threshold
+            both = np.flatnonzero(zd & lg & named)
+            only_lgbm = np.flatnonzero(~zd & lg & (y == 1) & named)
+            picks = [(both[np.argsort(-logits[both])][[0, len(both) // 2]] if len(both) > 1 else both), only_lgbm[:1]]
+        else:
+            both = np.flatnonzero(zd & named)
+            picks = [both[np.argsort(-logits[both])][:2], np.array([], dtype=int)]
+        for rows, label in zip(picks, ("FLAGGED", "LGBM ONLY")):
+            for r in rows:
+                f = self.file("challenge", int(r))
+                f["label"] = label
+                f.pop("neighbours", None)
+                out.append(f)
+        return out
+
     # ---- what if ----
     def whatif(self, fpr: float, split: str | None = None, row: int | None = None) -> dict:
         fpr = float(np.clip(fpr, 0.001, 0.2))
@@ -163,10 +221,11 @@ class WebDetector:
 
         def columns(part: pl.DataFrame) -> dict:
             return {"x": part["x"].round(3).to_list(), "y": part["y"].round(3).to_list(), "label": part["label"].to_list(),
-                    "row": part["row"].to_list(), "week": part["week"].to_list(), "family": part["family"].to_list()}
+                    "row": part["row"].to_list(), "week": part["week"].to_list(), "family": part["family"].to_list(),
+                    "logit": part["logit"].round(2).to_list()}
 
         return {
-            "families": groups,
+            "families": groups, "threshold": self.det.threshold,
             "train": {**columns(train), "group": [group_index.get(g, -1) for g in train["group"]]},
             "test": {**columns(m.filter(pl.col("split") == "test")), "flagged": m.filter(pl.col("split") == "test")["flagged"].to_list()},
             "challenge": {**columns(m.filter(pl.col("split") == "challenge")),
@@ -183,7 +242,7 @@ class WebDetector:
                     table.append({"file_type": file_type, "model": name, **{k: row[k] for k in (
                         "test_tpr_at_1fpr", "test_tpr_at_01fpr", "test_roc_auc", "test_fpr", "challenge_detection")}})
         return {
-            "run": self.run, "file_type": d.file_type, "threshold": sigmoid(d.threshold),
+            "run": self.run, "file_type": d.file_type, "threshold": sigmoid(d.threshold), "threshold_logit": d.threshold,
             "counts": {s: len(d.splits[s].y) for s in d.splits}, "has_map": d.map is not None, "has_lgbm": self.lgbm is not None,
             "results": table, "stories": self.stories(),
             "error_analysis": latest_row(results / "error_analysis.csv", self.run, d.file_type),
@@ -205,9 +264,40 @@ def create_app(web: WebDetector):
         except (ValueError, KeyError, TypeError) as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
 
+    # The story page needs the committed results/ CSVs; the explorer only needs the checkpoint and data.
+    try:
+        site, site_error = site_data.build(web.cfg), None
+        site["hero"] = web.hero()
+        site["model"] = {"run": web.run, "file_type": web.det.file_type, "file_type_name": site_data.FILE_TYPES[web.det.file_type],
+                         "threshold_logit": web.det.threshold, "threshold": sigmoid(web.det.threshold), "counts": web.info()["counts"]}
+    except (FileNotFoundError, ValueError) as e:
+        site, site_error = None, f"The results/ files are missing or incomplete, so the home page cannot load: {e}"
+        print(site_error)
+
     @app.get("/", include_in_schema=False)
     def index():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/explorer", include_in_schema=False)
+    def explorer():
+        return FileResponse(STATIC / "explorer.html")
+
+    @app.get("/report.pdf", include_in_schema=False)
+    def report():
+        path = (REPO_ROOT / web.cfg["paths"]["figures"]).parent / "ZeroDrift_Report.pdf"
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="The report PDF is not in this copy of the repository")
+        return FileResponse(path, media_type="application/pdf")
+
+    @app.get("/api/site")
+    def site_numbers():
+        if site is None:
+            raise HTTPException(status_code=503, detail=site_error)
+        return site
+
+    @app.get("/api/samples")
+    def samples(kind: str = "any file", seed: int = Query(0, ge=0, le=2**31)):
+        return safe(web.samples, kind, seed)
 
     @app.get("/api/info")
     def info():
