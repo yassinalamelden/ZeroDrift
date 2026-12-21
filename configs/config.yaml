@@ -75,7 +75,7 @@ supcon:                      # WP4
   lambda: 0.5                # sweep 0.1, 0.5, 1.0
   temperature: 0.1
 
-continual:                   # WP4: test-then-update the old model (drift_horizon.old), see docs/superpowers/specs
+continual:                   # WP4: test-then-update the old model (drift_horizon.old), see eval/README.md
   start: old                 # drift_horizon window the stream starts from
   stream_weeks: [17, 64]
   block_weeks: 4
