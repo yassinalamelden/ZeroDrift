@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZeroDrift Explorer: pick a file, see what the model decided</title>
+<link rel="preload" href="/static/fonts/space-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/site.css">
+<link rel="stylesheet" href="/static/css/explorer.css">
+</head>
+<body class="explorer-page">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <a class="brand" href="/"><i aria-hidden="true"></i>ZeroDrift</a>
+  <button class="menu-btn" id="menu-open" aria-expanded="false" aria-controls="menu">Menu</button>
+</header>
+<div class="overlay" id="menu" hidden>
+  <div class="row"><a class="brand" href="/"><i aria-hidden="true"></i>ZeroDrift</a><button class="menu-btn" id="menu-close">Close</button></div>
+  <nav aria-label="Menu">
+    <a href="/#results">Results</a><a href="/#drift">Drift</a><a href="/#continual">Continual</a><a href="/#map">Map</a><a href="/#team">Report</a>
+  </nav>
+  <a class="btn primary" href="/explorer" aria-current="page">Explorer</a>
+</div>
+
+<nav class="pill top" aria-label="Primary">
+  <a class="brand" href="/"><i aria-hidden="true"></i>ZeroDrift</a>
+  <a class="link" href="/#results">Results</a><a class="link" href="/#drift">Drift</a><a class="link" href="/#continual">Continual</a>
+  <a class="link" href="/#map">Map</a><a class="link" href="/#team">Report</a>
+  <a class="btn primary" href="/explorer" aria-current="page">Explorer</a>
+</nav>
+
+<main id="main" class="wrap">
+  <div class="sec-tag"><span class="tag">Explorer</span><span class="src">// live model · test + challenge rows · .NET</span></div>
+  <h1 class="h2">Pick a file. See what the model decided.</h1>
+  <p class="lede" id="lede">Filter the sample list, select a row, and read the score against the 1%-FPR threshold. These are real files from the test weeks and the challenge set, scored live by the ZeroDrift checkpoint.</p>
+
+  <div class="x-grid">
+    <section class="card samples" aria-labelledby="samples-title">
+      <div class="label" id="samples-title">Samples</div>
+      <div class="chips" id="kinds" role="group" aria-label="Kind of file">
+        <button class="chip" data-kind="any file" aria-pressed="true">Any</button>
+        <button class="chip" data-kind="malware" aria-pressed="false">Malware</button>
+        <button class="chip" data-kind="clean files" aria-pressed="false">Clean</button>
+        <button class="chip" data-kind="caught malware" aria-pressed="false">Caught malware</button>
+        <button class="chip" data-kind="missed malware" aria-pressed="false">Missed malware</button>
+        <button class="chip" data-kind="false alarms" aria-pressed="false">False alarms</button>
+      </div>
+      <ul class="sample-list" id="sample-list" aria-label="Files"></ul>
+      <div class="list-foot"><button class="chip" id="shuffle">Show other files</button><span class="kbd-hint muted">Keys: M miss · C catch · F false alarm · R random</span></div>
+    </section>
+
+    <div class="x-right">
+      <section class="card detail" id="detail" aria-live="polite" aria-labelledby="d-name">
+        <div class="d-head"><h2 class="d-name mono" id="d-name">Loading a file…</h2><span class="badge" id="d-badge"></span></div>
+        <div class="d-score">
+          <div><div class="label">P(malware) = sigmoid(logit)</div><div class="d-prob" id="d-prob">–</div></div>
+          <div><div class="label">Decision vs 1%-FPR threshold</div><p class="d-decision" id="d-decision"></p></div>
+        </div>
+        <div class="d-bar" id="d-bar" role="img"><span class="fill" id="d-fill"></span><span class="thr" id="d-thr"></span></div>
+        <div class="d-scale"><span>0</span><span id="d-thr-label"></span></div>
+        <div class="facts4" id="d-facts"></div>
+        <p class="d-note" id="d-note"></p>
+      </section>
+      <div class="x-pair">
+        <section class="card" aria-labelledby="mini-title">
+          <div class="label" id="mini-title">Where it sits · 8 nearest</div>
+          <div class="inner map-box mini" id="mini">
+            <canvas role="img" aria-label="Map around this file; the neighbour list has the same files as text"></canvas>
+            <div class="zoom"><button class="zoom-in" aria-label="Zoom in">+</button><button class="zoom-out" aria-label="Zoom out">−</button><button class="zoom-reset" aria-label="Back to this file">⟲</button></div>
+            <div class="tip" hidden></div>
+          </div>
+          <p class="foot">The star is this file; numbers mark its 8 nearest training files in the 128-d embedding, drawn where they sit on the UMAP map.</p>
+        </section>
+        <section class="card" aria-labelledby="nb-title">
+          <div class="label" id="nb-title">Neighbours (128-d, cosine)</div>
+          <ol class="neighbours" id="neighbours"></ol>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div class="x-tools">
+    <section class="card" aria-labelledby="both-title">
+      <div class="label" id="both-title">Both models on this file</div>
+      <div class="both" id="both"></div>
+    </section>
+    <section class="card" aria-labelledby="wi-title">
+      <label class="label" id="wi-title" for="whatif">What if we allow more false alarms?</label>
+      <input id="whatif" type="range" min="0" max="100" value="50" step="1" aria-describedby="wi-out">
+      <div class="wi-row"><span>False alarms allowed: <b id="wi-fpr">1%</b></span><span>Challenge caught: <b id="wi-ch">–</b></span></div>
+      <p class="foot" id="wi-out"></p>
+    </section>
+    <section class="card" aria-labelledby="find-title">
+      <label class="label" id="find-title" for="search">Find a file</label>
+      <form id="search-form" class="search" role="search"><input id="search" placeholder="sha256 start or family, e.g. heracles" autocomplete="off"><button class="btn" type="submit">Search</button></form>
+      <ul class="found" id="found" aria-live="polite"></ul>
+      <details class="paste">
+        <summary>Or paste an EMBER2024 feature record</summary>
+        <label class="sr-only" for="record">Feature record (JSON)</label>
+        <textarea id="record" rows="6" placeholder="One JSON line of the EMBER2024 dataset"></textarea>
+        <button class="btn primary" id="record-go">Score it</button>
+      </details>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="safety-box"><span class="label">Safety</span><p>We only use pre-extracted numeric features. No binaries are downloaded or run.</p></div>
+    <p class="meta">ZeroDrift · E-JUST Deep Learning · scored live by the ZeroDrift checkpoint · results on the home page come from results/*.csv</p>
+  </div>
+</footer>
+
+<script src="/static/js/common.js"></script>
+<script src="/static/js/map.js"></script>
+<script src="/static/js/explorer.js"></script>
+</body>
+</html>
