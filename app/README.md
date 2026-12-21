@@ -30,12 +30,17 @@ python -m app.web.server                 # http://127.0.0.1:8000
 python -m app.web.server --port 8080     # another port; --host 0.0.0.0 to open it to the network
 ```
 
-A FastAPI server (`app/web/server.py`) and one page of plain HTML, CSS and JavaScript (`app/web/static/`), no build step. It reuses the model and data code of `app.demo`. Five tabs:
+A FastAPI server (`app/web/server.py`) and plain HTML, CSS and JavaScript (`app/web/static/`), no build step. It reuses the model and data code of `app.demo`. The design follows the team's Figma file (ZeroDrift Demo Site) and Nour's build notes. Two pages:
 
-- **Live demo:** four example files picked by rule (the worst miss, a near miss, an evasive file that is caught, a false alarm), random miss / catch / false alarm buttons, search by sha256 or family, the verdict card, **ZeroDrift and LightGBM side by side**, a **what-if slider** for the false alarm rate (threshold, test and challenge results, and whether this file would be flagged), an interactive map (zoom, pan, hover, click a test or challenge dot to open it) with three layers, the nearest training files, and pasting a feature record.
-- **Results, Drift over a year, Challenge set:** the report tables and figures.
-- **About the project:** the dataset, safety, team and links.
+- **`/` the story:** the problem, the results table (LightGBM wins every row, and the page says so), drift over a year (weekly TPR, false alarms and F1, with the week-59 dip), how models age, continual learning (frozen vs updated, the recalibration callout, every update strategy with its 95% CI), the UMAP map (pinch, drag, +/- buttons, three colourings, missed files highlighted), where it fails, and the team. Every chart has a table view.
+- **`/explorer` one file at a time:** a list of real test and challenge files (filter by any file, malware, clean, caught, missed, false alarms), the verdict ("Missed: the model said clean." in red for missed malware), the threshold bar, the 8 nearest training files on the map, **ZeroDrift and LightGBM side by side**, a **what-if slider** for the false-alarm rate, search by sha256 or family, and pasting a feature record. It opens with a real file already loaded; the URL (`?split=challenge&row=73`) opens a given file.
 
-Keyboard: **R** random, **M** miss, **C** catch, **F** false alarm. The API is described at `/api/docs`. LightGBM needs its saved scores (`python -m train.train_lgbm`); without them the page shows ZeroDrift alone.
+Every number on the story page is read from the committed `results/` CSVs by `app/web/site_data.py` (`python -m app.web.site_data` prints them); nothing is typed by hand. Without `results/` the explorer still works and the story page says what is missing.
 
-![Option 2 showing a challenge file that ZeroDrift misses](web/screenshot.png)
+Responsive at 375, 768 and 1440 px: on phones the menu button opens a full-screen menu, the result scrolls into view after a tap, controls are at least 44 px high on touch screens and the keyboard hints are hidden. Motion is turned off for readers who ask for reduced motion. Fonts (Space Grotesk, JetBrains Mono, both SIL OFL) are in `app/web/static/fonts/`, so the page needs no network. The skyline photo is an illustration (AI-generated in the Figma file); the boxes on it are real challenge files.
+
+Keyboard on the explorer: **M** miss, **C** catch, **F** false alarm, **R** random. The API is described at `/api/docs`. LightGBM needs its saved scores (`python -m train.train_lgbm`); without them the explorer shows ZeroDrift alone.
+
+![The story page](web/screenshot.jpg)
+
+![The explorer with a challenge file that ZeroDrift misses](web/screenshot-explorer.jpg)
