@@ -5,7 +5,7 @@ import numpy as np
 import polars as pl
 import pytest
 
-from app.demo import KINDS, Detector, build_ui, map_figure, sigmoid, verdict
+from app.demo import KINDS, Detector, build_ui, map_figure, neighbour_table, sigmoid, verdict
 from data.dataset import load_split
 
 
@@ -46,6 +46,13 @@ def test_verdict_says_what_happened(det):
         if len(rows):
             row = int(rows[0])
             assert f"**Result:** {word}" in verdict(det, det.explain_row("challenge", row), "challenge", row)
+
+
+def test_neighbour_table_keeps_rows_and_columns(det):
+    res = det.explain_row("test", 0)
+    table = neighbour_table(res)
+    assert list(table.columns) == res.neighbours.columns and len(table) == len(res.neighbours)
+    assert table["similarity"].tolist() == res.neighbours["similarity"].to_list()
 
 
 def test_bad_records_are_refused(det):
