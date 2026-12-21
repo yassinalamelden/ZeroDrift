@@ -445,12 +445,12 @@ def workflow(cfg: dict) -> plt.Figure:
     box(ax, 0.6, 1.75, 9.3, 1.2, "One evaluation for every model", "threshold at 1% FPR from validation weeks\nTPR at 1% and 0.1% FPR, ROC-AUC, weekly scores, challenge set", ORANGE)
     box(ax, 0.6, 0.1, 2.8, 1.2, "Results (CSV)", "tables and figures", VIOLET)
     box(ax, 3.9, 0.1, 2.8, 1.2, "Checkpoint", "weights, scaler\nthreshold", VIOLET)
-    box(ax, 7.2, 0.1, 2.7, 1.2, "Planned", "continual updates\ndemo app", MUTED, dashed=True)
+    box(ax, 7.2, 0.1, 2.7, 1.2, "Analysis and updates", "embedding map, error analysis\ncontinual updates, demo", VIOLET)
     for start, end in (((3.4, 7.8), (3.9, 7.8)), ((6.7, 7.8), (7.2, 7.8)), ((8.5, 7.2), (8.5, 6.55)), ((5.6, 5.95), (4.9, 5.95)),
                        ((2.75, 5.35), (2.75, 4.7)), ((7.75, 5.35), (7.75, 4.7)), ((2.75, 3.5), (2.75, 2.95)), ((7.75, 3.5), (7.75, 2.95)),
                        ((2.0, 1.75), (2.0, 1.3)), ((5.3, 1.75), (5.3, 1.3))):
         arrow(ax, start, end)
-    arrow(ax, (6.7, 0.7), (7.2, 0.7), dashed=True)
+    arrow(ax, (6.7, 0.7), (7.2, 0.7))
     return fig
 
 
