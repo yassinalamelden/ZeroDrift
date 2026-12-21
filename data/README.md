@@ -30,3 +30,27 @@ To do
 - [x] Data report (class balance per week, top families): `python -m data.report`, figure `data_overview.png`, written up in [report/analysis.md](../report/analysis.md)
 
 Handoff: Day 3, loader works on .NET.
+
+## Feature groups and raw records
+
+`data.feature_groups.feature_groups()` returns cached, half-open column slices in thrember order.
+
+| Group | Columns [start, stop) |
+|---|---|
+| general | 0, 7 |
+| histogram | 7, 263 |
+| byteentropy | 263, 519 |
+| strings | 519, 696 |
+| header | 696, 770 |
+| section | 770, 994 |
+| imports | 994, 2276 |
+| exports | 2276, 2405 |
+| datadirectories | 2405, 2439 |
+| richheader | 2439, 2472 |
+| authenticode | 2472, 2480 |
+| pefilewarnings | 2480, 2568 |
+
+`data.raw_records.raw_records(cfg, (first_week, last_week), sha256=None)` streams JSONL directly
+from the configured train and test zips without unpacking them. Both week bounds are inclusive.
+It yields each matching file hash once across the window. Pass a set of hashes to filter the
+output. Use `flatten(record)` from the same module for list-valued profile fields.

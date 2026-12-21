@@ -75,13 +75,30 @@ supcon:                      # WP4
   lambda: 0.5                # sweep 0.1, 0.5, 1.0
   temperature: 0.1
 
-continual:                   # WP4
-  enabled: false
-  label_budget: 0.05         # 5% labeled per month, chosen by uncertainty
-  pseudo_label_threshold: 0.98
+continual:                   # WP4: test-then-update the old model (drift_horizon.old), see eval/README.md
+  start: old                 # drift_horizon window the stream starts from
+  stream_weeks: [17, 64]
+  block_weeks: 4
+  calibration_share: 0.025   # random, only sets the threshold, never trained on; same rows in every run
+  train_shares: [0.01, 0.025, 0.05, 0.10]   # budget curve for random and uncertainty
+  main_share: 0.025          # share for the delay, shuffled-label and LightGBM runs
+  threshold_blocks: 2        # threshold from the calibration slices of the latest arrived blocks
+  min_benign: 100            # keep the old threshold below this many clean calibration files
   finetune_epochs: 3
   finetune_lr: 1.0e-4
+  finetune_batch_size: 256
+  replay: true               # mix in as many files from the start window's training weeks
+  seeds: [42, 43, 44]
 
 eval:
   fpr_targets: [0.01, 0.001] # primary metrics: TPR @ 1% and 0.1% FPR
   threshold_fpr: 0.01        # threshold applied to the challenge set
+
+drift_cause:                 # WP4 part 1: why the old model ages in week 31
+  before: [1, 12]            # reference weeks (the start window's training weeks)
+  after: [31, 40]            # weeks after the shock
+  baseline: [17, 24]         # weeks where the frozen model is still at about 1% FPR
+  top_k: [5, 20, 50]
+  n_controls: 20
+  max_tpr_drop: 0.05
+  domain_rounds: 100

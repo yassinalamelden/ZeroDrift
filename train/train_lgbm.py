@@ -37,10 +37,11 @@ def prepare(cfg: dict) -> tuple[lgb.Dataset, lgb.Dataset]:
     return train_set, lgb.Dataset(va.X, va.y, reference=train_set, **options).construct()
 
 
-def fit(cfg: dict, train_set: lgb.Dataset, val_set: lgb.Dataset, rounds: int | None = None) -> lgb.Booster:
-    """Train with a live progress bar. The validation weeks are only monitored, as in the official setup."""
+def fit(cfg: dict, train_set: lgb.Dataset, val_set: lgb.Dataset, rounds: int | None = None,
+        leave: bool = True) -> lgb.Booster:
+    """Train with a live progress bar (leave=False erases it when done). The validation weeks are only monitored, as in the official setup."""
     rounds = rounds or cfg["lgbm"]["rounds"]
-    with tqdm(total=rounds, desc="training", unit="round", dynamic_ncols=True) as bar:
+    with tqdm(total=rounds, desc="training", unit="round", dynamic_ncols=True, leave=leave) as bar:
 
         def update(env) -> None:
             bar.set_postfix({f"val_{name}": f"{value:.4f}" for _, name, value, *_ in env.evaluation_result_list}, refresh=False)
