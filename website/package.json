@@ -1,0 +1,31 @@
+{
+  "name": "zerodrift-website",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ZeroDrift final website: a static Next.js export of the story page and the explorer.",
+  "scripts": {
+    "data": "cd .. && python -m scripts.build_site_data",
+    "dev": "next dev",
+    "build": "next build",
+    "check": "node scripts/check-numbers.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "motion": "^15.0.3",
+    "next": "^15.5.31",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "postcss": "$postcss"
+  }
+}
