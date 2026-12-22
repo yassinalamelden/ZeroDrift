@@ -362,3 +362,52 @@ footer .meta { margin-top: 32px; font: 400 12px var(--mono); color: var(--muted)
   input[type="range"] { height: 44px; }
 }
 @media (max-width: 899px) { .tabs { position: relative; top: auto; } .tabs .tab-theme { display: none; } }
+
+/* ---- Scrollbars: thin, in the theme's colours, still the browser's own (wheel, touch, keyboard and screen readers
+   work as usual). Chromium, Edge and Safari use the ::-webkit-scrollbar rules; Firefox uses scrollbar-color. ---- */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line-2); border: 3px solid transparent; border-radius: 999px; background-clip: padding-box; min-height: 40px; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+::-webkit-scrollbar-thumb:active { background-color: var(--accent); }
+::-webkit-scrollbar-corner { background: transparent; }
+html::-webkit-scrollbar-track { background: var(--bg-deep); border-left: 1px solid var(--line); }
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-color: var(--line-2) var(--bg-deep); }
+  * { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
+}
+
+/* ---- Dropdowns (static/js/select.js): a button and a list box drawn over a hidden native <select> ---- */
+.zs-native { position: absolute !important; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.zs { position: relative; display: inline-block; min-width: 180px; }
+.zs-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg); color: var(--text); font: 400 14px var(--sans); text-align: left; cursor: pointer; transition: border-color .15s var(--ease), background .15s var(--ease); }
+.zs-btn:hover { border-color: var(--muted); }
+.zs-btn:focus-visible, .zs-btn[aria-expanded="true"] { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-dim); }
+.zs-btn:disabled { opacity: .5; cursor: default; }
+.zs.is-empty .zs-value { color: var(--muted); }
+.zs-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zs-count, .zs-n { font: 400 11px var(--mono); color: var(--muted); }
+.zs-chev { flex: none; width: 8px; height: 8px; margin: 0 2px 3px 4px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .2s var(--ease); }
+.zs-btn[aria-expanded="true"] .zs-chev { transform: translateY(3px) rotate(-135deg); border-color: var(--accent); }
+.zs-pop { position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; display: flex; flex-direction: column; min-width: 100%; width: max-content; max-width: min(420px, calc(100vw - 16px)); padding: 6px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--panel); box-shadow: 0 16px 40px var(--shadow); animation: zs-in .14s var(--ease); }
+.zs.up .zs-pop { top: auto; bottom: calc(100% + 6px); }
+.zs-pop[hidden] { display: none; }
+@keyframes zs-in { from { opacity: 0; transform: translateY(-4px); } }
+.zs.up .zs-pop { animation-name: zs-in-up; }
+@keyframes zs-in-up { from { opacity: 0; transform: translateY(4px); } }
+.zs-search { flex: none; margin: 0 0 6px; min-height: 38px; padding: 6px 10px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font: 400 13px var(--sans); }
+.zs-search:focus { border-color: var(--accent); outline: none; }
+.zs-search[hidden] { display: none; }
+.zs-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; outline: none; }
+.zs-opt { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 7px 10px; border-radius: var(--r-sm); color: var(--text-2); font-size: 14px; cursor: pointer; }
+.zs-opt.active { background: var(--row-hover); color: var(--text); }
+.zs-list:focus .zs-opt.active, .zs-search:focus ~ .zs-list .zs-opt.active { box-shadow: inset 2px 0 0 var(--accent); }
+.zs-opt[aria-selected="true"] { color: var(--accent); }
+.zs-opt.off { opacity: .45; cursor: default; }
+.zs-tick { flex: none; width: 12px; height: 7px; margin-bottom: 3px; border-left: 2px solid transparent; border-bottom: 2px solid transparent; transform: rotate(-45deg); }
+.zs-opt[aria-selected="true"] .zs-tick { border-color: var(--accent); }
+.zs-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.zs-t small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.zs-empty { margin: 8px 10px; color: var(--muted); font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .zs-pop { animation: none; } .zs-chev { transition: none; } }
+@media (pointer: coarse) { .zs-opt { min-height: 44px; } }

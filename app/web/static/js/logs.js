@@ -44,8 +44,8 @@
       $("#loaded").hidden = false;
       $("#loaded-text").textContent = `${info.sample ? "Sample: " : ""}${info.files.join(", ")} · ${info.formats.map((f) => FORMATS[f] || f).join(" + ")} · `
         + `${num(info.events)} events · ${num(info.devices)} device${info.devices === 1 ? "" : "s"} · ${span(info.end - info.start)}`;
-      fillSelect($("#f-protocol"), "All protocols", info.protocols);
-      fillSelect($("#f-type"), "All event types", info.event_types);
+      fillSelect($("#f-protocol"), "All protocols", info.protocols, info.counts && info.counts.protocol, info.events);
+      fillSelect($("#f-type"), "All event types", info.event_types, info.counts && info.counts.event_type, info.events);
       $("#view").hidden = false;
       const [summary, timeline, files] = await Promise.all([api(`/api/logs/${state.id}/summary`), api(`/api/logs/${state.id}/timeline`),
         info.logs.files ? api(`/api/logs/${state.id}/files`) : Promise.resolve(null)]);
@@ -73,9 +73,12 @@
     toast("Upload forgotten: the server no longer holds it.");
   }
 
-  function fillSelect(select, all, values) {
-    select.replaceChildren(el("option", { value: "", text: all }), ...values.map((v) => el("option", { value: v, text: v })));
+  function fillSelect(select, all, values, counts, total) {
+    const n = (v) => (counts && counts[v] != null ? num(counts[v]) : undefined);
+    select.replaceChildren(el("option", { value: "", text: all, "data-count": total != null ? num(total) : undefined }),
+      ...values.map((v) => el("option", { value: v, text: v, "data-count": n(v) })));
   }
+
 
   async function loadSamples() {
     const select = $("#sample");
@@ -84,7 +87,7 @@
       const wanted = new URLSearchParams(location.search).get("sample");  // /logs?sample=<name> opens a sample directly
       if (wanted && list.some((s) => s.name === wanted)) open(() => api(`/api/logs/samples/${encodeURIComponent(wanted)}`, { method: "POST" }), `Loading the ${wanted} sample…`);
       select.replaceChildren(el("option", { value: "", text: list.length ? "Load a sample…" : "No samples yet" }),
-        ...list.map((s) => el("option", { value: s.name, title: s.note, text: s.name })));
+        ...list.map((s) => el("option", { value: s.name, "data-note": s.note || undefined, text: s.name })));
       $("#sample-go").disabled = !list.length;
       if (!list.length) $("#sample-go").title = "Make them with: python scripts/make_sample_logs.py";
     } catch (e) {
@@ -383,6 +386,7 @@
   // ---- wiring
   function init() {
     ZD.menu();
+    ["#sample", "#f-protocol", "#f-type"].forEach((s) => ZD.select($(s)));
     loadSamples();
     const drop = $("#drop");
     $("#file").addEventListener("change", (e) => send([...e.target.files]));

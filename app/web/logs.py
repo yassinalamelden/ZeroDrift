@@ -516,6 +516,8 @@ class LogStore:
                 "logs": dict(e.group_by("log").agg(pl.len()).sort("log").iter_rows()),
                 "protocols": sorted(x for x in e["protocol"].unique().to_list() if x),
                 "event_types": sorted(x for x in e["event_type"].unique().to_list() if x),
+                "counts": {c: {k: n for k, n in e.group_by(c).agg(pl.len()).iter_rows() if k}
+                           for c in ("protocol", "event_type")},
                 "model_threshold": self.scorer.threshold if self.scorer is not None else None}
 
     def events(self, uid: str, device: str | None = None, protocol: str | None = None, event_type: str | None = None,
