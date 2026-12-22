@@ -2,7 +2,7 @@
 
 Everything needed to build the site so it looks and moves like the reference. Read all of it before writing code.
 
-- **Reference:** Ethiack (ethiack.com), the Mobbin section "AI Offensive Security. Proven, Continuous."
+- **Reference:** Ethiack (ethiack.com), its hero section on Mobbin
   (mobbin.com/sites/sections/abe6c9ed-07cb-49c2-b154-bb98947d36e2) and the rest of that site's pages.
 - **Design:** Figma file `XRST3vEBa8151AXNiZPSFO`, page "Site". Frames: Desktop/Home `1:2`, Desktop/Explorer `1:3`,
   Mobile/Home `1:4`. Hero scenes: desktop `17:296`, mobile `18:296`. Handoff note `14:296`. Do not edit the brief `1:5`.
@@ -276,9 +276,9 @@ Motion tokens (measured):
 - Photo: `public/hero-skyline.webp` (+2x, under 300 KB each), exported from Figma before the Figma link expires.
 - Deploy: GitHub Pages from the repo (static export, `basePath` set to the repo name).
 - Git: work on a branch of `github.com/yassinalamelden/ZeroDrift`, small commits (one logical change each), open a PR.
-  **Do not merge it; Yassin merges.** PR #14 stays open. No AI attribution lines in commits.
+  **Do not merge it; Yassin merges.**
 - README: how to run, how data is generated, how it deploys, what is illustrative.
-- Append every unit of work to `AGENT_LOG.md` (date, what changed, why, how to verify, what is next).
+- Describe every change in its PR: what changed, why, how to verify, what is next.
 
 ## 14. Acceptance checklist (the site is done when all of these are true)
 
@@ -308,7 +308,7 @@ Quality
 - [ ] Lighthouse: performance 90+, accessibility 95+ on desktop. Text contrast at least 4.5:1 (muted `#7E9A94` on
       `#050F0E` is about 6:1; recheck after the token swap).
 - [ ] Works in Chrome, Safari, Firefox, and at 390px with no horizontal scroll.
-- [ ] README and `AGENT_LOG.md` are up to date.
+- [ ] README is up to date.
 
 ## 15. Known gaps (do these first, they are unknown)
 
