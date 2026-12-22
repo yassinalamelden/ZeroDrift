@@ -15,7 +15,7 @@
   const num = (n) => Number(n || 0).toLocaleString("en-US");
   const bytes = (b) => (b == null ? "–" : b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`);
   const pc = (p) => (p < 0.001 ? "<0.1%" : p > 0.999 ? ">99.9%" : `${(100 * p).toFixed(1)}%`);
-  const FORMATS = { "zeek-tsv": "Zeek TSV", "zeek-json": "Zeek JSON", "wireshark-csv": "Wireshark CSV" };
+  const FORMATS = { "zeek-tsv": "Zeek TSV", "zeek-json": "Zeek JSON", "wireshark-csv": "Wireshark CSV", "router-syslog": "router syslog" };
 
   // ---- upload
   function setWarnings(list, error) {
@@ -91,6 +91,19 @@
       $("#sample-go").disabled = true;
     }
   }
+
+  // ---- live router feed (only when the server runs with --syslog)
+  const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? `${Math.round(s)} s ago` : `${Math.round(s / 60)} min ago`; };
+  async function liveStatus() {
+    let st;
+    try { st = await api("/api/logs/live/status"); } catch (e) { return; }
+    $("#live").hidden = !st.enabled;
+    if (!st.enabled) return;
+    $("#live-status").textContent = `· UDP ${st.port} · ${num(st.accepted)} messages from the router${st.last ? `, last ${ago(st.last)}` : ", none yet"}`
+      + (st.other_sender ? ` · ${num(st.other_sender)} from other senders ignored` : "");
+    document.querySelector(".lg-dot").classList.toggle("idle", !st.last || Date.now() / 1000 - st.last > 60);
+  }
+  const openLive = () => open(() => api("/api/logs/live", { method: "POST" }), "Reading the router feed…");
 
   // ---- summary cards
   function renderCards(all) {
@@ -381,6 +394,12 @@
       if (name) open(() => api(`/api/logs/samples/${encodeURIComponent(name)}`, { method: "POST" }), `Loading the ${name} sample…`);
     });
     $("#forget").addEventListener("click", forget);
+    $("#live-go").addEventListener("click", openLive);
+    liveStatus().then(() => { if (!$("#live").hidden && new URLSearchParams(location.search).has("live")) openLive(); });  // /logs?live=1
+    setInterval(() => {
+      if (!$("#live").hidden) liveStatus();
+      if ($("#live-auto").checked && state.info && state.info.live && !document.hidden) openLive();
+    }, 10000);
     $("#filters").addEventListener("submit", (e) => { e.preventDefault(); readForm(); });
     ["#f-protocol", "#f-type", "#f-alert"].forEach((s) => $(s).addEventListener("change", readForm));
     $("#f-clear").addEventListener("click", clearFilters);

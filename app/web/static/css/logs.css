@@ -12,6 +12,12 @@
 .lg-or { font-size: 14px; }
 .lg-select, .lg-input { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg); color: var(--text); font: 400 14px var(--sans); }
 .lg-select:focus, .lg-input:focus { border-color: var(--accent); outline: none; }
+.lg-live { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--line-2); border-radius: var(--r-md); }
+.lg-live[hidden] { display: none; }
+.lg-live-text { font: 400 13px var(--mono); color: var(--text); }
+.lg-live-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.lg-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--accent); }
+.lg-dot.idle { background: var(--muted); }
 .lg-loaded { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding: 14px 16px; border: 1px solid var(--accent); border-radius: var(--r-md); background: var(--accent-dim); }
 .lg-loaded[hidden] { display: none; }
 .lg-loaded-text { margin: 0; color: var(--text); font: 400 14px var(--mono); overflow-wrap: anywhere; }
@@ -67,7 +73,7 @@
 .lg-table td { padding: 9px 12px; border-top: 1px solid var(--line); color: var(--text-2); vertical-align: top; }
 .lg-table td.t { white-space: nowrap; color: var(--muted); }
 .lg-table td.n { white-space: nowrap; }
-.lg-table td.d { overflow-wrap: anywhere; min-width: 180px; }
+.lg-table td.d { overflow-wrap: anywhere; min-width: 120px; }
 .lg-table tbody tr { cursor: pointer; }
 .lg-table tbody tr:hover { background: var(--row-hover); }
 .lg-table tbody tr[aria-selected="true"] { background: var(--accent-dim); }
