@@ -10,7 +10,8 @@
 /logs      upload network logs (Zeek TSV or JSON, or a Wireshark CSV of 802.11 frames) and explore devices,
            a timeline and events, with addresses hashed (app/web/logs.py). Files in a Zeek files.log whose SHA-256
            is in the test or challenge set get ZeroDrift's verdict (WebDetector.verdict).
-           Wi-Fi frames are scored by the trained Wi-Fi model when it exists (app/web/wifi_model.py).
+           Wi-Fi frames are scored by the trained Wi-Fi model when it exists (app/web/wifi_model.py). With --syslog
+           the server also listens for the home router's log messages (app/web/router.py).
 
 The design follows the team's Figma file (see docs in app/README.md). It reuses the model and data code of
 app/demo.py. Safety: it reads feature vectors and feature records only, never a program file, and it listens
@@ -281,7 +282,7 @@ class WebDetector:
         }
 
 
-def create_app(web: WebDetector):
+def create_app(web: WebDetector, router_ips: list[str] | None = None):
     """The FastAPI app. Kept separate from main() so tests can call it without a server."""
     import tempfile
 
@@ -411,6 +412,27 @@ def create_app(web: WebDetector):
             for _, path in saved:
                 path.unlink(missing_ok=True)
 
+    # ---- the live router feed (app/web/router.py): only when the server was started with --syslog
+    feed = None
+    if router_ips:
+        from app.web.router import RouterFeed
+
+        feed = RouterFeed(web.cfg["wifi"]["router"], logs.hasher(), router_ips)
+        feed.start()
+        print(f"Router feed: listening on UDP {feed.port}; accepting messages from {len(feed.allow)} address(es)")
+    app.state.router = feed
+
+    @app.get("/api/logs/live/status")
+    def live_status():
+        return feed.status() if feed is not None else {"enabled": False}
+
+    @app.post("/api/logs/live")
+    def live_open():
+        if feed is None:
+            raise HTTPException(status_code=404, detail="The router feed is off. Start the server with "
+                                                        "--syslog --router-ip <your router's address>.")
+        return logs_call(logs.add_live, feed)
+
     @app.get("/api/logs/samples")
     def logs_samples():
         return logs.samples()
@@ -458,14 +480,26 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1", help="127.0.0.1 = this computer only")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--set", nargs="+", default=[], metavar="KEY=VALUE", help="change settings, e.g. data.file_type=Win64")
+    parser.add_argument("--syslog", action="store_true", help="listen for the home router's log messages (UDP syslog)")
+    parser.add_argument("--router-ip", action="append", default=[], metavar="IP",
+                        help="the router's address; only messages from it are accepted (repeat for more)")
     args = parser.parse_args()
+    if args.syslog and not args.router_ip:
+        parser.error("--syslog needs --router-ip: the address your router sends from (often 192.168.1.1)")
+    if args.router_ip and not args.syslog:
+        parser.error("--router-ip only applies with --syslog")
 
     import uvicorn
 
     cfg = apply_overrides(load_config(), args.set)
     web = WebDetector(cfg, args.run, args.compare)
     print(f"ZeroDrift web app on http://{args.host}:{args.port}")
-    uvicorn.run(create_app(web), host=args.host, port=args.port, log_level="warning")
+    app = create_app(web, args.router_ip if args.syslog else None)
+    try:
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    finally:
+        if app.state.router is not None:
+            app.state.router.stop()
 
 
 if __name__ == "__main__":

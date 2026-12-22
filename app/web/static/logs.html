@@ -54,6 +54,13 @@
       </div>
       <p class="foot">Text logs only. Program files and PCAP captures are refused; turn a capture into Zeek logs or a Wireshark CSV first.</p>
     </div>
+    <div class="lg-live" id="live" hidden>
+      <div class="lg-live-text"><span class="lg-dot" aria-hidden="true"></span><b>Live router feed</b> <span class="muted" id="live-status" aria-live="polite"></span></div>
+      <div class="lg-live-actions">
+        <label class="lg-check"><input type="checkbox" id="live-auto"> Refresh every 10 s</label>
+        <button class="btn" id="live-go" type="button">Open live feed</button>
+      </div>
+    </div>
     <div class="lg-loaded" id="loaded" hidden>
       <p class="lg-loaded-text" id="loaded-text" aria-live="polite"></p>
       <button class="btn" id="forget" type="button">Forget this upload</button>

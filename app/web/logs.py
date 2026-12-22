@@ -414,7 +414,26 @@ class LogStore:
             frames.append(df)
             formats.append(fmt)
             warnings += warn
-        events = pl.concat(frames).sort("ts", maintain_order=True)
+        return self.keep(pl.concat(frames), sorted(set(formats)), [n for n, _ in files], warnings, sample)
+
+    def add_live(self, feed) -> dict:
+        """The router feed's messages so far (app/web/router.py) as one upload, so every view works on them."""
+        events = feed.snapshot()
+        if events.is_empty():
+            raise LogError("No router messages yet. Check that the router's remote log server points to this computer "
+                           f"(UDP port {feed.port}) and that --router-ip is the address the router sends from.")
+        warn = ["Live router feed: times are when this server received each message. The event types come from the "
+                "rules in wifi.router.rules; check them against your router's messages (each event's detail). MAC and IP "
+                "addresses are hashed; other names in the messages, such as the Wi-Fi network's name or device host "
+                "names, are shown as the router sent them."]
+        if len(feed.events) == feed.events.maxlen:
+            warn.append(f"Only the last {feed.events.maxlen:,} messages are kept.")
+        return self.keep(events, ["router-syslog"], ["live router feed"], warn, live=True)
+
+    def keep(self, events: pl.DataFrame, formats: list[str], names: list[str], warnings: list[str],
+             sample: bool = False, live: bool = False) -> dict:
+        """Alerts, ids and the store, shared by uploads, samples and the live feed."""
+        events = events.sort("ts", maintain_order=True)
         verdicts = self.verdicts(events)
         flagged = [sha for sha, v in verdicts.items() if v and v["flagged"]]
         if flagged:
@@ -426,8 +445,7 @@ class LogStore:
             events = events.with_columns(pl.when(hit).then(pl.lit(MODEL_ALERT) + pl.col("predicted"))
                                          .otherwise(pl.col("alert")).alias("alert"))
         events = events.with_row_index("id")
-        upload = Upload(events, sorted(set(formats)), [n for n, _ in files], warnings, self.now(), sample,
-                        {"verdicts": verdicts})
+        upload = Upload(events, formats, names, warnings, self.now(), sample, {"verdicts": verdicts, "live": live})
         uid = secrets.token_urlsafe(12)
         with self.lock:
             self.purge()
@@ -493,6 +511,7 @@ class LogStore:
     def overview(self, u: Upload) -> dict:
         e = u.events
         return {"formats": u.formats, "files": u.names, "events": e.height, "devices": e["device"].n_unique(),
+                "live": u.meta.get("live", False),
                 "start": e["ts"].min(), "end": e["ts"].max(), "warnings": u.warnings, "sample": u.sample,
                 "logs": dict(e.group_by("log").agg(pl.len()).sort("log").iter_rows()),
                 "protocols": sorted(x for x in e["protocol"].unique().to_list() if x),
@@ -647,6 +666,14 @@ class LogStore:
              "note": files_note},
         ]
         cards.append(self.model_card(e, has("wifi")))
+        router = e.filter(pl.col("log") == "router")
+        kinds = router.group_by("event_type").agg(pl.len().alias("n")).sort(["n", "event_type"], descending=[True, False])
+        cards.append({"key": "router", "title": "Router events", "value": int(router["alert"].is_not_null().sum()),
+                      "unit": "alerts", "applies": bool(router.height),
+                      "rows": top(router.filter(pl.col("event_type") == "wifi disconnect")),
+                      "note": ("By type: " + ", ".join(f"{k} {n:,}" for k, n in kinds.head(6).iter_rows())
+                               + ". Rows: devices with the most Wi-Fi disconnects.") if router.height
+                      else "Needs the live router feed (python -m app.web.server --syslog --router-ip <router>)."})
         dev = pl.concat([e.select(pl.col("device").alias("d"), "ts", "bytes", "alert", "protocol"),
                          e.select(pl.col("peer").alias("d"), "ts", pl.lit(None, pl.Int64).alias("bytes"),
                                   pl.lit(None, pl.String).alias("alert"), "protocol")]).filter(pl.col("d").is_not_null())

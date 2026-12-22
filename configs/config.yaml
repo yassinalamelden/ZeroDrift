@@ -127,6 +127,18 @@ wifi:                        # issue #15: network logs next to the file verdicts
       subtype: [wlan.fc.type_subtype]
       length: [frame.len]
       label: [Label, label, class]
+  router:                    # live feed from the home router by syslog (app/web/router.py); off unless --syslog
+    port: 514                # UDP; the router's "remote log server" setting must use the same port
+    bind: 0.0.0.0            # all network cards, so the router can reach this computer; only allowed senders count
+    max_events: 20000        # the last messages kept in memory
+    max_message_bytes: 2048  # longer packets are dropped
+    rules:                   # first match wins; check them against your router's real lines
+      - {match: 'login fail|password (error|wrong|incorrect)|authentication fail|invalid (user|password)|wrong password', event: login failure, alert: login failed}
+      - {match: 'attack|flood|port ?scan|dos\b|intrusion|syn flood', event: attack warning, alert: attack reported}
+      - {match: 'deauth|disassoc|disconnect|offline|leave|left|went down|removed', event: wifi disconnect}
+      - {match: 'assoc|connected|join|online|authenticated|auth success', event: wifi connect}
+      - {match: 'dhcp|lease|discover|offer|request|\back\b', event: dhcp}
+      - {match: 'wan|pppoe|link (up|down)|reboot|restart|firmware|upgrade', event: router status}
   data:                      # part 1: the WPA3 Attacks Dataset (data/wifi.py)
     raw_dir: data/raw/wpa3   # git-ignored
     label: [Label, label, class, Class]  # first name found is the label column (check: python -m data.wifi)
