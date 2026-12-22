@@ -15,6 +15,9 @@ matplotlib
 seaborn
 umap-learn
 gradio>=4.0
+fastapi         # app/web/server.py
+uvicorn
+httpx           # FastAPI test client
 pytest
 
 # optional

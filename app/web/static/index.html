@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZeroDrift: malware drifts, detectors have to keep up</title>
+<meta name="description" content="ZeroDrift, an E-JUST Deep Learning project: a residual-MLP malware detector on EMBER2024 features, tested against LightGBM and against a year of drift.">
+<link rel="preload" href="/static/fonts/space-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+<script>try { if (localStorage.getItem("zd-theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) {}</script>
+<link rel="stylesheet" href="/static/css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <a class="brand" href="/"><i aria-hidden="true"></i>ZeroDrift</a>
+  <div class="top-actions"><button class="theme-btn icon" type="button" aria-label="Switch theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg></button><button class="menu-btn" id="menu-open" aria-expanded="false" aria-controls="menu">Menu</button></div>
+</header>
+<div class="overlay" id="menu" hidden>
+  <div class="row"><a class="brand" href="/"><i aria-hidden="true"></i>ZeroDrift</a><button class="menu-btn" id="menu-close">Close</button></div>
+  <nav aria-label="Menu">
+    <a href="#problem">Problem</a><a href="#results">Results</a><a href="#drift">Drift</a><a href="#continual">Continual</a>
+    <a href="#map">Map</a><a href="#fails">Where it fails</a><a href="#team">Report</a>
+  </nav>
+  <a class="btn primary" href="/explorer">Explorer</a>
+</div>
+
+<nav class="tabs" aria-label="Sections">
+  <div class="list">
+    <a href="#top" data-spy="top">index.page</a>
+    <a href="#results" data-spy="results">results.section</a>
+    <a href="#drift" data-spy="drift">drift.section</a>
+    <a href="#continual" data-spy="continual">continual.section</a>
+    <a href="#map" data-spy="map">map.section</a>
+    <a href="#team" data-spy="team">report.section</a>
+    <span class="bar" aria-hidden="true"></span>
+  </div>
+  <div class="tab-end"><button class="theme-btn tab-theme" type="button" aria-label="Switch theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg><span class="t-label">light</span></button><a class="log" href="#console">console.log</a></div>
+</nav>
+
+<main id="main">
+  <!-- 01 HERO -->
+  <section class="hero" id="top" aria-labelledby="hero-title">
+    <img class="photo load-photo" src="/static/img/hero-skyline.webp" srcset="/static/img/hero-skyline.webp 1440w, /static/img/hero-skyline@2x.webp 2880w"
+         sizes="100vw" alt="" width="1440" height="780" fetchpriority="high">
+    <div class="fade-top"></div>
+    <canvas class="pixels" id="pixels" aria-hidden="true"></canvas>
+    <div class="scan" id="scan" aria-hidden="true"></div>
+    <div id="flags"></div>
+    <div class="fade-bottom"></div>
+    <div class="copy">
+      <h1 id="hero-title"><span class="line"><span class="load-line" style="animation-delay:.6s">Malware drifts.</span></span><span class="line"><span class="load-line" style="animation-delay:.72s">Detectors have to keep up.</span></span></h1>
+      <p class="intro load-up" style="animation-delay:1s">ZeroDrift is a residual-MLP malware detector on pre-extracted EMBER2024 features. It does not beat LightGBM. The result worth your time is what happens after the week-31 drift shock, and how little labelled data it takes to recover.</p>
+      <div class="ctas load-up" style="animation-delay:1.08s">
+        <a class="btn primary" href="/explorer">Explore a sample →</a>
+        <a class="btn" href="/report.pdf">Read the report</a>
+      </div>
+    </div>
+    <div class="rail-slot">
+      <aside class="rail load" id="console" aria-label="Weekly results console" style="animation-delay:1.2s">
+        <div class="head"><span class="dot" aria-hidden="true"></span><b>CONSOLE.LOG</b><span>weekly.json · <span id="rail-type">.NET</span> · zerodrift</span></div>
+        <div class="body" id="rail-body"></div>
+      </aside>
+    </div>
+    <div class="captions">
+      <span>Each box marks a real challenge file: hover or tap it. The photo is an illustration.</span>
+      <span class="safety">We only use pre-extracted numeric features. No binaries are downloaded or run.</span>
+    </div>
+  </section>
+
+  <div class="wrap">
+    <div class="stats" id="stats">
+      <div class="card stat reveal"><div class="label">TPR at 1% FPR · continual vs frozen</div><div class="num g" id="st-gain">–</div><p id="st-gain-p"></p></div>
+      <div class="card stat reveal"><div class="label">False alarms · frozen → updated</div><div class="num" id="st-fpr">–</div><p id="st-fpr-p"></p></div>
+      <div class="card stat reveal"><div class="label">vs LightGBM · test weeks 53-64</div><div class="num o">LightGBM leads</div><p id="st-lgbm-p"></p></div>
+    </div>
+  </div>
+
+  <!-- 02 PROBLEM -->
+  <section class="section" id="problem" aria-labelledby="problem-title">
+    <div class="wrap">
+      <div class="sec-tag reveal"><span class="tag">02 · The problem</span><span class="src" data-src="problem"></span></div>
+      <h2 class="h2 reveal" id="problem-title">Malware changes. A frozen model does not.</h2>
+      <p class="lede reveal">Two things break a detector over time: new malware nobody flagged yet, and the clean software around it shifting under the model. We measure both.</p>
+      <div class="facts" id="facts"></div>
+    </div>
+  </section>
+
+  <!-- 03 RESULTS -->
+  <section class="section" id="results" aria-labelledby="results-title">
+    <div class="wrap">
+      <div class="sec-tag reveal"><span class="tag">03 · Results</span><span class="src" data-src="results"></span></div>
+      <h2 class="h2 reveal" id="results-title">LightGBM wins the table. We report it anyway.</h2>
+      <p class="lede reveal">Test weeks 53-64 on EMBER2024. ZeroDrift is a residual MLP on the same pre-extracted features. The best value in each row is bold.</p>
+      <div class="grid-2">
+        <div class="reveal">
+          <div class="toggle" id="results-type" role="group" aria-label="File type"><button data-value="Dot_Net" aria-pressed="true">.NET</button><button data-value="Win64" aria-pressed="false">Win64</button></div>
+          <div class="card" style="margin-top:16px;padding:8px 8px 0"><div class="table-wrap"><table class="results" id="results-table"><caption class="sr-only">Test results of ZeroDrift and LightGBM</caption></table></div></div>
+        </div>
+        <aside class="card howto reveal" aria-label="How to read this">
+          <div class="label" style="margin-bottom:16px">How to read this</div>
+          <p class="lead" id="howto-lead"></p>
+          <p>Main results are one seed. Differences of a point or two are inside seed noise. ZD = ZeroDrift, LGBM = LightGBM.</p>
+          <p id="howto-official"></p>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 DRIFT -->
+  <section class="section" id="drift" aria-labelledby="drift-title">
+    <div class="wrap">
+      <div class="sec-tag reveal"><span class="tag">04 · Drift over time</span><span class="src" data-src="drift"></span></div>
+      <h2 class="h2 reveal" id="drift-title">Both models dip at week <span id="dip-week">–</span>.</h2>
+      <p class="lede reveal">Weekly TPR at 1% FPR on the test weeks. LightGBM stays ahead nearly every week; neither one is immune to drift.</p>
+      <div class="card reveal" style="margin-top:48px">
+        <div class="card-head">
+          <div class="label" id="drift-title-label"></div>
+          <div class="toggles">
+            <div class="toggle" id="drift-metric" role="group" aria-label="Metric"><button data-value="tpr_at_1fpr" aria-pressed="true">TPR@1%</button><button data-value="fpr" aria-pressed="false">FPR</button><button data-value="f1" aria-pressed="false">F1</button></div>
+            <div class="toggle" id="drift-type" role="group" aria-label="File type"><button data-value="Dot_Net" aria-pressed="true">.NET</button><button data-value="Win64" aria-pressed="false">Win64</button></div>
+          </div>
+        </div>
+        <div class="inner chart" id="drift-chart"></div>
+        <p class="foot">Source: results/weekly/. One seed. Toggles switch metric (TPR at 1% FPR / false-alarm rate / F1) and file type (.NET / Win64).</p>
+        <div class="tableview"><button class="chip" id="drift-table-btn" aria-pressed="false">Table view</button><span>Weeks as rows, the two models as columns.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 HOW MODELS AGE -->
+  <section class="section" id="ageing" aria-labelledby="ageing-title">
+    <div class="wrap">
+      <div class="sec-tag reveal"><span class="tag">05 · How models age</span><span class="src" data-src="horizon"></span></div>
+      <h2 class="h2 reveal" id="ageing-title">Train once, and the clock starts.</h2>
+      <p class="lede reveal" id="ageing-lede"></p>
+      <div class="grid-2">
+        <div class="card reveal">
+          <div class="card-head"><div class="label">.NET · trained on weeks 1-12</div>
+            <div class="toggle" id="age-metric" role="group" aria-label="Metric"><button data-value="tpr_at_1fpr" aria-pressed="true">TPR@1%</button><button data-value="fpr" aria-pressed="false">FPR</button></div></div>
+          <div class="inner chart" id="age-chart"></div>
+          <p class="foot">Source: results/drift_horizon.csv. One seed. Each group is a 12-week test block.</p>
+          <div class="tableview"><button class="chip" id="age-table-btn" aria-pressed="false">Table view</button><span>The four test blocks as rows, the two models as columns.</span></div>
+        </div>
+        <div class="stack">
+          <div class="card stat reveal"><div class="label" id="age-worst-label"></div><div class="num r" id="age-worst"></div><p id="age-worst-p"></p></div>
+          <div class="card stat reveal"><div class="label" id="age-retrain-label"></div><div class="num g" id="age-retrain"></div><p id="age-retrain-p"></p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 CONTINUAL -->
+  <section class="section" id="continual" aria-labelledby="continual-title">
+    <div class="wrap">
+      <div class="sec-tag reveal"><span class="tag">06 · Continual learning · headline</span><span class="src" data-src="continual"></span></div>
+      <h2 class="h2 reveal" id="continual-title">Update on 2.5% of the labels and most of the damage is repaired.</h2>
+      <p class="lede reveal">After the week-31 drift shock, we let ZeroDrift update on a random 2.5% slice of each 4-week block and scored weeks 33-64 against the same model left frozen. This is the result we would defend.</p>
+      <div class="ba">
+        <div class="card reveal"><div class="label">Before · frozen</div><h3>Frozen detector</h3><p class="sub">Weights fixed after training. Weeks 33-64.</p>
+          <div class="pair"><div><div class="label">TPR at 1% FPR</div><div class="v" id="ba-f-tpr"></div></div><div><div class="label">False alarms</div><div class="v" id="ba-f-fpr"></div></div></div></div>
+        <div class="card after reveal"><div class="label">After · updated</div><h3>Updated on a 2.5% random slice</h3><p class="sub" id="ba-u-sub"></p>
+          <div class="pair"><div><div class="label">TPR at 1% FPR</div><div class="v" id="ba-u-tpr"></div></div><div><div class="label">False alarms</div><div class="v" id="ba-u-fpr"></div></div></div></div>
+      </div>
+      <div class="callout reveal" role="note"><div class="label">Read this before quoting the false-alarm drop</div><p id="callout"></p></div>
+      <div class="card reveal" style="margin-top:48px">
+        <div class="card-head"><div class="label">TPR at 1% FPR · gain vs frozen · weeks 33-64 · 95% CI</div>
+          <div class="toggle" id="ci-view" role="group" aria-label="View"><button data-value="bar" aria-pressed="true">Bar</button><button data-value="table" aria-pressed="false">Table</button></div></div>
+        <div class="inner chart" id="ci-chart"></div>
+        <p class="foot" id="ci-foot"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 MAP -->
+  <section class="section" id="map" aria-labelledby="map-title">
+    <div class="wrap">
+      <div class="sec-tag reveal"><span class="tag">07 · Embedding map</span><span class="src" data-src="map"></span></div>
+      <h2 class="h2 reveal" id="map-title">Where the model puts files, and where it gets lost.</h2>
+      <p class="lede reveal" id="map-lede">A 2D projection of the 128-d embedding. Toggle the colouring, or highlight the challenge malware the model missed.</p>
+      <div class="grid-2">
+        <div class="card reveal">
+          <div class="card-head"><div class="label">UMAP · .NET · ZeroDrift embedding</div>
+            <div class="toggle" id="map-layer" role="group" aria-label="Colour by"><button data-value="label" aria-pressed="true">Label</button><button data-value="family" aria-pressed="false">Family</button><button data-value="split" aria-pressed="false">Split</button></div></div>
+          <div class="inner map-box" id="map-box">
+            <canvas id="map-canvas" role="img" aria-label="UMAP map of the ZeroDrift embedding. Use the table view for the same points as text."></canvas>
+            <div class="zoom"><button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-reset" aria-label="Reset the view">⟲</button></div>
+            <div class="tip" id="map-tip" hidden></div>
+            <span class="note">drag to pan · pinch or + / − to zoom · click a test or challenge dot</span>
+          </div>
+          <p class="foot">Real UMAP coordinates from results/embedding_map/. UMAP keeps neighbours, not distances: only the grouping means something.</p>
+          <div class="tableview"><button class="chip" id="map-table-btn" aria-pressed="false">Table view</button><span>The test and challenge points as a sortable list.</span></div>
+          <div id="map-table" hidden></div>
+        </div>
+        <aside class="card legend-card reveal" aria-label="Map legend">
+          <div class="label">Legend</div>
+          <div class="items" id="map-legend"></div>
+          <div class="label">Highlight</div>
+          <button class="chip" id="map-missed" aria-pressed="false" style="margin-top:14px">Missed challenge files</button>
+          <p>Challenge set: malware that no antivirus caught when first scanned. Missed means the model scored it below the 1%-FPR threshold.</p>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- 08 WHERE IT FAILS -->
+  <section class="section" id="fails" aria-labelledby="fails-title">
+    <div class="wrap">
+      <div class="sec-tag reveal"><span class="tag">08 · Where it fails</span><span class="src" data-src="fails"></span></div>
+      <h2 class="h2 reveal" id="fails-title">The hard cases, and what we could and could not explain.</h2>
+      <p class="lede reveal">Challenge malware is the weak spot, most of all on Win64. The drift-cause study found a lead, not a proof.</p>
+      <div class="grid-2 g-fails">
+        <div class="card reveal">
+          <div class="label">Challenge-set detection · at the 1%-FPR threshold</div>
+          <div id="fail-bars"></div>
+          <div class="buckets" id="buckets"></div>
+        </div>
+        <div class="card cause reveal">
+          <div class="label" id="cause-label"></div>
+          <div class="big" id="cause-big"></div>
+          <p id="cause-p"></p>
+          <div class="meter" role="img" id="cause-meter"><span id="cause-fill"></span></div>
+          <small id="cause-small"></small>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 09 TEAM -->
+  <section class="section" id="team" aria-labelledby="team-title">
+    <div class="wrap">
+      <div class="sec-tag reveal"><span class="tag">09 · Team + links</span><span class="src">// github.com/yassinalamelden/ZeroDrift</span></div>
+      <h2 class="h2 reveal" id="team-title">Three people, one course project.</h2>
+      <p class="lede reveal">E-JUST Deep Learning. Everything on this site is generated from the CSVs in the repository.</p>
+      <div class="team">
+        <div class="card reveal"><div class="ini">YM</div><h3>Yassin Mahmoud Alam Elden</h3><div class="role">Lead · main model</div><p>Residual-MLP detector and the EMBER2024 training pipeline.</p></div>
+        <div class="card reveal"><div class="ini">NA</div><h3>Nour Atef</h3><div class="role">Baseline · robustness · continual</div><p>LightGBM baseline, drift study and the continual-learning experiments.</p></div>
+        <div class="card reveal"><div class="ini">MF</div><h3>Moamen Fouad</h3><div class="role">Data · evaluation · demo</div><p>Data pipeline, evaluation, and this demo site.</p></div>
+      </div>
+      <nav class="links reveal" aria-label="Project links">
+        <a href="/report.pdf">Report (PDF)<span>report/ZeroDrift_Report.pdf</span><em aria-hidden="true">↗</em></a>
+        <a href="https://github.com/yassinalamelden/ZeroDrift" rel="noopener">Source code<span>github.com/yassinalamelden/ZeroDrift</span><em aria-hidden="true">↗</em></a>
+        <a href="https://github.com/FutureComputing4AI/EMBER2024" rel="noopener">Dataset<span>EMBER2024 (thrember), pre-extracted feature vectors</span><em aria-hidden="true">↗</em></a>
+        <a href="/explorer">Explorer<span>pick a real file: the live model and its 128-d nearest neighbours</span><em aria-hidden="true">›</em></a>
+      </nav>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="safety-box"><span class="label">Safety</span><p>We only use pre-extracted numeric features. No binaries are downloaded or run.</p></div>
+    <p class="meta">ZeroDrift · E-JUST Deep Learning · every number comes from results/*.csv · main results are one seed</p>
+  </div>
+</footer>
+
+<nav class="pill rest" aria-label="Primary">
+  <a class="brand" href="#top"><i aria-hidden="true"></i>ZeroDrift</a>
+  <a class="link" href="#results" data-spy="results">Results</a>
+  <a class="link" href="#drift" data-spy="drift">Drift</a>
+  <a class="link" href="#continual" data-spy="continual">Continual</a>
+  <a class="link" href="#map" data-spy="map">Map</a>
+  <a class="link" href="#team" data-spy="team">Report</a>
+  <a class="btn primary" href="/explorer">Explorer</a>
+</nav>
+
+<script src="/static/js/common.js"></script>
+<script src="/static/js/charts.js"></script>
+<script src="/static/js/map.js"></script>
+<script src="/static/js/home.js"></script>
+</body>
+</html>
