@@ -1,0 +1,118 @@
+"""Issue #15: sample logs for the /logs page's "Load sample" button, written to wifi.viewer.sample_dir (git-ignored).
+
+    python scripts/make_sample_logs.py                    # the constructed Zeek sample, plus a WPA3 slice if downloaded
+    python scripts/make_sample_logs.py --capture deauth   # which WPA3 capture to slice (part of its file name)
+
+zeek-constructed/  conn.log, dns.log and files.log in Zeek's TSV format, made up here to show the viewer's
+                   features: a port scan (failed connections), lookups of random-looking names (DNS failures),
+                   ordinary web traffic and two downloads. It is NOT real traffic: addresses come from the ranges
+                   reserved for documentation (RFC 5737), and the file hashes are hashes of made-up names.
+wpa3-<capture>/    the first --rows frames of one real capture of the WPA3 Attacks Dataset (Halbouni, Ong and Leow,
+                   Mendeley Data, doi:10.17632/cxx5t5nw7z.3, CC BY 4.0), if it is in data/raw/wpa3/.
+"""
+import argparse
+import csv
+import hashlib
+import random
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from utils.config import REPO_ROOT, load_config  # noqa: E402
+
+FIELDS = {
+    "conn": ["ts", "uid", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p", "proto", "service", "duration",
+             "orig_bytes", "resp_bytes", "conn_state"],
+    "dns": ["ts", "uid", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p", "proto", "query", "qtype_name",
+            "rcode_name", "answers"],
+    "files": ["ts", "fuid", "uid", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p", "source", "mime_type",
+              "filename", "seen_bytes", "md5", "sha1", "sha256"],
+}
+NOTE = ("Constructed sample, not real traffic. Addresses are from the documentation ranges (RFC 5737) and file "
+        "hashes are hashes of made-up names. It shows the viewer's cards: a port scan, failed DNS lookups and downloads.")
+
+
+def write_zeek(path: Path, log: str, rows: list[list]) -> None:
+    lines = ["#separator \\x09", "#set_separator\t,", "#empty_field\t(empty)", "#unset_field\t-", f"#path\t{log}",
+             "#fields\t" + "\t".join(FIELDS[log])]
+    lines += ["\t".join("-" if v is None else str(v) for v in r) for r in rows]
+    path.write_text("\n".join(lines + ["#close\t2026-12-01-10-20-00"]) + "\n", encoding="utf-8")
+
+
+def constructed(out: Path, seed: int) -> None:
+    rng = random.Random(seed)
+    t0 = 1764583200.0  # 2025-12-01 10:00 UTC
+    hosts = [f"192.0.2.{i}" for i in (10, 11, 12, 13, 14)]
+    servers = [f"198.51.100.{i}" for i in (20, 21, 22, 23)]
+    resolver, scanner, target = "192.0.2.1", "203.0.113.66", "192.0.2.12"
+    conn, dns, files = [], [], []
+    uid = lambda: "C" + "".join(rng.choice("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(17))  # noqa: E731
+    sites = ["updates.example.com", "mail.example.org", "news.example.net", "cdn.example.com", "docs.example.org"]
+    for _ in range(260):  # ordinary browsing over 20 minutes
+        t = t0 + rng.uniform(0, 1200)
+        h, s, site = rng.choice(hosts), rng.choice(servers), rng.choice(sites)
+        dns.append([t - 0.05, uid(), h, rng.randint(40000, 60000), resolver, 53, "udp", site, "A", "NOERROR", s])
+        conn.append([t, uid(), h, rng.randint(40000, 60000), s, 443, "tcp", "ssl", round(rng.uniform(0.2, 30), 3),
+                     rng.randint(400, 9000), rng.randint(2000, 400000), "SF"])
+    for i in range(120):  # a scan of one host from outside, seconds 600-660
+        t = t0 + 600 + i * 0.5
+        conn.append([t, uid(), scanner, rng.randint(40000, 60000), target, 1 + i * 7, "tcp", None, None, 0, 0,
+                     rng.choice(["S0", "S0", "REJ"])])
+    for i in range(40):  # random-looking names that do not resolve, from one host
+        t = t0 + 300 + i * 9
+        name = "".join(rng.choice("bcdfghjklmnpqrstvwxz0123456789") for _ in range(14)) + ".example"
+        dns.append([t, uid(), hosts[3], rng.randint(40000, 60000), resolver, 53, "udp", name, "A", "NXDOMAIN", None])
+    for name, mime, size, h in (("setup_tool.exe", "application/x-dosexec", 482304, hosts[1]),
+                                ("report.pdf", "application/pdf", 91234, hosts[2])):
+        t = t0 + rng.uniform(100, 1100)
+        u = uid()
+        s = rng.choice(servers)
+        conn.append([t, u, h, rng.randint(40000, 60000), s, 80, "tcp", "http", 2.4, 512, size + 600, "SF"])
+        digest = lambda algo: hashlib.new(algo, f"constructed sample {name}".encode()).hexdigest()  # noqa: E731
+        files.append([t + 0.3, "F" + u[1:], u, h, 51000, s, 80, "HTTP", mime, name, size, digest("md5"),
+                      digest("sha1"), digest("sha256")])
+    out.mkdir(parents=True, exist_ok=True)
+    for log, rows in (("conn", conn), ("dns", dns), ("files", files)):
+        rows.sort(key=lambda r: r[0])
+        write_zeek(out / f"{log}.log", log, [[f"{r[0]:.6f}", *r[1:]] for r in rows])
+    (out / "README.txt").write_text(NOTE + "\n", encoding="utf-8")
+    print(f"wrote {out} ({len(conn)} connections, {len(dns)} DNS lookups, {len(files)} files)")
+
+
+def wpa3_slice(raw: Path, out_root: Path, capture: str, rows: int) -> None:
+    found = sorted(p for p in raw.rglob("*.csv") if capture.lower() in p.name.lower()) if raw.is_dir() else []
+    if not found:
+        print(f"no WPA3 capture matching {capture!r} in {raw}; download the dataset there for the real Wi-Fi sample")
+        return
+    src = found[0]
+    stem = src.stem.lower().replace(" ", "-")
+    out = out_root / f"wpa3-{stem}"
+    out.mkdir(parents=True, exist_ok=True)
+    with open(src, newline="", encoding="utf-8", errors="replace") as f, \
+            open(out / f"{stem}.csv", "w", newline="", encoding="utf-8") as g:
+        reader, writer = csv.reader(f), csv.writer(g)
+        n = 0
+        for n, row in enumerate(reader):
+            if n > rows:
+                break
+            writer.writerow(row)
+    (out / "README.txt").write_text(
+        f"Real capture: the first {min(n, rows):,} frames of {src.name} from the WPA3 Attacks Dataset (Halbouni, Ong "
+        "and Leow, Mendeley Data, doi:10.17632/cxx5t5nw7z.3, CC BY 4.0).\n", encoding="utf-8")
+    print(f"wrote {out} from {src.name}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Sample logs for the /logs page")
+    parser.add_argument("--capture", default="deauth", help="part of the WPA3 capture's file name")
+    parser.add_argument("--rows", type=int, default=20000, help="frames to copy from the WPA3 capture")
+    args = parser.parse_args()
+    cfg = load_config()
+    out = REPO_ROOT / cfg["wifi"]["viewer"]["sample_dir"]
+    constructed(out / "zeek-constructed", cfg.get("seed", 42))
+    wpa3_slice(REPO_ROOT / cfg["paths"].get("data_root", "data/raw") / "wpa3", out, args.capture, args.rows)
+
+
+if __name__ == "__main__":
+    main()

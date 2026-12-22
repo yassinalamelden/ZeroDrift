@@ -102,3 +102,26 @@ drift_cause:                 # WP4 part 1: why the old model ages in week 31
   n_controls: 20
   max_tpr_drop: 0.05
   domain_rounds: 100
+
+wifi:                        # issue #15: network logs next to the file verdicts
+  viewer:                    # part 2: the /logs page (app/web/logs.py)
+    max_upload_mb: 50        # one upload, all its files together; larger gets a 413
+    max_files: 10            # files per upload (e.g. conn.log + dns.log + files.log)
+    ttl_minutes: 30          # an upload left unused this long is forgotten
+    max_sessions: 3          # uploads held in memory at once; a new one drops the least recently used
+    page_size_max: 500       # events per page in the table
+    timeline_buckets: 60
+    timeline_lanes: 12       # busiest devices get their own lane; the rest share "other devices"
+    burst_window_s: 1        # deauth / disassoc frames from one device in one window...
+    burst_threshold: 10      # ...at or over this count are a burst
+    failed_conn_states: [S0, REJ, RSTO, RSTOS0, RSTR, RSTRH, SH, SHR]  # Zeek conn_state values
+    dns_fail_rcodes: [NXDOMAIN, SERVFAIL, REFUSED]
+    salt_env: ZERODRIFT_LOG_SALT  # secret for hashing addresses; unset = a random one each server start
+    sample_dir: data/raw/sample_logs  # made by scripts/make_sample_logs.py (git-ignored)
+    csv:                     # Wireshark-field CSV (the WPA3 Attacks Dataset): first name found is used
+      time: [frame.time_epoch, frame.time_relative]
+      source: [wlan.sa, wlan.ta]
+      destination: [wlan.da, wlan.ra]
+      subtype: [wlan.fc.type_subtype]
+      length: [frame.len]
+      label: [Label, label, class]

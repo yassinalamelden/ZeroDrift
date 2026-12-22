@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZeroDrift Logs: devices, timeline and events from network logs</title>
+<link rel="preload" href="/static/fonts/space-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+<script>try { if (localStorage.getItem("zd-theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) {}</script>
+<link rel="stylesheet" href="/static/css/site.css">
+<link rel="stylesheet" href="/static/css/explorer.css">
+<link rel="stylesheet" href="/static/css/logs.css">
+</head>
+<body class="explorer-page logs-page">
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <a class="brand" href="/"><i aria-hidden="true"></i>ZeroDrift</a>
+  <div class="top-actions"><button class="theme-btn icon" type="button" aria-label="Switch theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg></button><button class="menu-btn" id="menu-open" aria-expanded="false" aria-controls="menu">Menu</button></div>
+</header>
+<div class="overlay" id="menu" hidden>
+  <div class="row"><a class="brand" href="/"><i aria-hidden="true"></i>ZeroDrift</a><button class="menu-btn" id="menu-close">Close</button></div>
+  <nav aria-label="Menu">
+    <a href="/#results">Results</a><a href="/#drift">Drift</a><a href="/#continual">Continual</a><a href="/#map">Map</a><a href="/#team">Report</a><a href="/logs" aria-current="page">Logs</a>
+  </nav>
+  <a class="btn primary" href="/explorer">Explorer</a>
+</div>
+
+<nav class="pill top" aria-label="Primary">
+  <a class="brand" href="/"><i aria-hidden="true"></i>ZeroDrift</a>
+  <a class="link" href="/#results">Results</a><a class="link" href="/#drift">Drift</a><a class="link" href="/#continual">Continual</a>
+  <a class="link" href="/#map">Map</a><a class="link" href="/#team">Report</a><a class="link" href="/logs" aria-current="page">Logs</a>
+  <a class="btn primary" href="/explorer">Explorer</a>
+  <button class="theme-btn icon" type="button" aria-label="Switch theme"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/></svg></button>
+</nav>
+
+<main id="main" class="wrap">
+  <div class="sec-tag"><span class="tag">Logs</span><span class="src">// Zeek TSV · Zeek JSON · Wireshark CSV (802.11) · addresses hashed</span></div>
+  <h1 class="h2">Drop a network log. See who talked, when, and what failed.</h1>
+  <p class="lede">Upload Zeek logs (conn, dns, files) or a Wireshark CSV of Wi-Fi frames. Every MAC and IP address is replaced by a keyed hash as it is read, and the upload is kept in memory only, for 30 idle minutes or until you forget it.</p>
+
+  <section class="card lg-upload" aria-labelledby="up-title">
+    <div class="card-head"><h2 class="label" id="up-title">Upload</h2><span class="muted lg-limit" id="up-limit">Up to 50 MB · up to 10 files</span></div>
+    <div class="lg-drop" id="drop">
+      <p class="lg-drop-main">Drop log files here, or</p>
+      <div class="lg-drop-actions">
+        <label class="btn primary" for="file">Choose files</label>
+        <input class="sr-only" id="file" type="file" multiple accept=".log,.json,.jsonl,.csv,.tsv,.txt,text/plain,text/csv,application/json">
+        <span class="lg-or muted">or</span>
+        <label class="sr-only" for="sample">Sample</label>
+        <select id="sample" class="lg-select"><option value="">Load a sample…</option></select>
+        <button class="btn" id="sample-go" type="button">Load sample</button>
+      </div>
+      <p class="foot">Text logs only. Program files and PCAP captures are refused; turn a capture into Zeek logs or a Wireshark CSV first.</p>
+    </div>
+    <div class="lg-loaded" id="loaded" hidden>
+      <p class="lg-loaded-text" id="loaded-text" aria-live="polite"></p>
+      <button class="btn" id="forget" type="button">Forget this upload</button>
+    </div>
+    <ul class="lg-warnings" id="warnings" aria-live="polite"></ul>
+  </section>
+
+  <div id="view" hidden>
+    <div class="lg-cards" id="cards"></div>
+
+    <div class="lg-grid">
+      <section class="card lg-devices" aria-labelledby="dev-title">
+        <div class="card-head"><h2 class="label" id="dev-title">Devices</h2><span class="muted lg-small" id="dev-count"></span></div>
+        <ul class="lg-dev-list" id="devices" aria-label="Devices, most alerts first"></ul>
+      </section>
+      <section class="card lg-timeline" aria-labelledby="tl-title">
+        <div class="card-head"><h2 class="label" id="tl-title">Timeline · events per device</h2><span class="lg-legend"><i class="sw ev" aria-hidden="true"></i>more events = brighter <i class="sw al" aria-hidden="true"></i>alert in this slot</span></div>
+        <div class="lg-canvas-box inner" id="tl-box">
+          <canvas id="timeline" role="img" aria-label="Events per device over time. The events table below lists the same events as text."></canvas>
+          <div class="tip" id="tl-tip" hidden></div>
+        </div>
+        <p class="foot">Select a slot to show only that device and time in the table. The busiest devices and devices with alerts get their own lane; the rest share one.</p>
+      </section>
+    </div>
+
+    <div class="lg-grid lg-bottom">
+      <section class="card lg-events" aria-labelledby="ev-title">
+        <div class="card-head"><h2 class="label" id="ev-title">Events</h2><span class="muted lg-small" id="ev-count" aria-live="polite"></span></div>
+        <form class="lg-filters" id="filters" role="search" aria-label="Filter events">
+          <span class="lg-active" id="active"></span>
+          <label class="sr-only" for="f-protocol">Protocol</label>
+          <select id="f-protocol" class="lg-select"><option value="">All protocols</option></select>
+          <label class="sr-only" for="f-type">Event type</label>
+          <select id="f-type" class="lg-select"><option value="">All event types</option></select>
+          <label class="lg-check"><input type="checkbox" id="f-alert"> Alerts only</label>
+          <label class="sr-only" for="f-q">Search the details</label>
+          <input id="f-q" class="lg-input" placeholder="Search details, e.g. NXDOMAIN or .exe" maxlength="80" autocomplete="off">
+          <button class="btn" type="submit">Filter</button>
+          <button class="chip" type="button" id="f-clear">Clear</button>
+        </form>
+        <div class="lg-table-box">
+          <table class="lg-table">
+            <thead><tr><th scope="col">Time</th><th scope="col">Device</th><th scope="col" class="c-peer">Peer</th><th scope="col" class="c-proto">Protocol</th><th scope="col">Event</th><th scope="col">Detail</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="lg-pager"><button class="chip" id="prev" type="button">← Previous</button><span class="muted lg-small" id="page"></span><button class="chip" id="next" type="button">Next →</button></div>
+      </section>
+      <section class="card lg-detail" id="detail" aria-labelledby="dt-title" aria-live="polite">
+        <h2 class="label" id="dt-title">Event detail</h2>
+        <p class="muted lg-small" id="dt-empty">Select an event in the table to see all its fields and the records that share its Zeek connection id.</p>
+        <dl class="lg-fields" id="dt-fields"></dl>
+        <div id="dt-related" hidden>
+          <h3 class="label lg-sub">Same connection (uid)</h3>
+          <ul class="lg-related" id="related"></ul>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="safety-box"><span class="label">Privacy</span><p>Addresses are hashed with a secret key before anything is kept. Uploads stay in this server's memory only and are never written to the results.</p></div>
+    <p class="meta">ZeroDrift · E-JUST Deep Learning · log viewer (issue #15) · Wi-Fi frames: WPA3 Attacks Dataset, Halbouni, Ong and Leow, CC BY 4.0</p>
+  </div>
+</footer>
+
+<script src="/static/js/common.js"></script>
+<script src="/static/js/logs.js"></script>
+</body>
+</html>
