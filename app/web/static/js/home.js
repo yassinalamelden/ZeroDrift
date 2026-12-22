@@ -162,7 +162,7 @@
     const items = [
       [pct(zdNet.zerodrift), "Challenge-set malware caught", `Malware no antivirus flagged when first scanned (.NET, ZeroDrift). LightGBM catches ${pct(zdNet.lgbm)}.`],
       [`${pct(s.drift_cause.baseline_fpr)} → ${pct(s.drift_cause.shock_fpr)}`, "False alarms after the week-31 shock", "A frozen detector on clean files, before vs after the drift shock (.NET)."],
-      [pct(s.horizon.worst_block.fpr.zerodrift), "False alarms three months on", `Trained on weeks 1-12, tested on weeks ${s.horizon.worst_block.test_weeks}: the model has aged out.`],
+      [pct(s.horizon.worst_block.fpr.zerodrift), "False alarms once a model ages", `Trained on weeks 1-12, tested on weeks ${s.horizon.worst_block.test_weeks}: it held up for about three months, then false alarms jumped.`],
     ];
     $("#facts").replaceChildren(...items.map(([big, h, p], i) => el("div", { class: "fact reveal go" },
       el("span", { class: "n", text: `.0${i + 1}` }), el("div", { class: "big", text: big }), el("div", {}, el("h3", { text: h }), el("p", { text: p })))));
@@ -213,7 +213,7 @@
     $("#ageing-lede").textContent = `Both models trained on weeks 1-12 and tested on later 12-week blocks. By weeks ${h.worst_block.test_weeks} they raise ${pct(h.worst_block.fpr.zerodrift)} (ZeroDrift) and ${pct(h.worst_block.fpr.lgbm)} (LightGBM) false alarms instead of 1%. Retraining on recent weeks (37-48) brings that back down.`;
     $("#age-worst-label").textContent = `False alarms · weeks ${h.worst_block.test_weeks}`;
     $("#age-worst").textContent = pct(h.worst_block.fpr.zerodrift);
-    $("#age-worst-p").textContent = `ZeroDrift trained on weeks 1-12 (LightGBM: ${pct(h.worst_block.fpr.lgbm)}). Both models age out within about three months.`;
+    $("#age-worst-p").textContent = `ZeroDrift trained on weeks 1-12 (LightGBM: ${pct(h.worst_block.fpr.lgbm)}). Both models hold up for about three months, then false alarms jump.`;
     $("#age-retrain-label").textContent = `False alarms · weeks ${h.retrain.test_weeks}`;
     $("#age-retrain").textContent = `${pct(h.retrain.fpr_before.zerodrift)} → ${pct(h.retrain.fpr_after.zerodrift)}`;
     $("#age-retrain-p").textContent = `ZeroDrift trained on weeks 1-12, then on recent weeks 37-48. LightGBM: ${pct(h.retrain.fpr_before.lgbm)} → ${pct(h.retrain.fpr_after.lgbm)}.`;

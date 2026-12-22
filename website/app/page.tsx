@@ -23,7 +23,7 @@ export default function Home() {
   const facts: [string, string, string][] = [
     [pct(challenge(NET).zerodrift), "Challenge-set malware caught", `Malware no antivirus flagged when first scanned (.NET, ZeroDrift). LightGBM catches ${pct(challenge(NET).lgbm)}.`],
     [`${pct(d.baseline_fpr)} → ${pct(d.shock_fpr)}`, "False alarms after the week-31 shock", "A frozen detector on clean files, before vs after the drift shock (.NET)."],
-    [pct(h.worst_block.fpr.zerodrift), "False alarms three months on", `Trained on weeks 1-12, tested on weeks ${h.worst_block.test_weeks}: the model has aged out.`],
+    [pct(h.worst_block.fpr.zerodrift), "False alarms once a model ages", `Trained on weeks 1-12, tested on weeks ${h.worst_block.test_weeks}: it held up for about three months, then false alarms jumped.`],
   ];
   const buckets = s.challenge?.groups.filter((g) => g.grouping === "av_group" || (g.grouping === "signature" && g.group === "signed")) ?? [];
   const ci = (x: { ci_low: number; ci_high: number }) => `${(100 * x.ci_low).toFixed(1)} to ${(100 * x.ci_high).toFixed(1)}`;
@@ -98,7 +98,7 @@ export default function Home() {
               <div className="stack">
                 <div className="card stat reveal"><div className="label">{`False alarms · weeks ${h.worst_block.test_weeks}`}</div>
                   <CountUp className="num r" text={pct(h.worst_block.fpr.zerodrift)} />
-                  <p>{`ZeroDrift trained on weeks 1-12 (LightGBM: ${pct(h.worst_block.fpr.lgbm)}). Both models age out within about three months.`}</p></div>
+                  <p>{`ZeroDrift trained on weeks 1-12 (LightGBM: ${pct(h.worst_block.fpr.lgbm)}). Both models hold up for about three months, then false alarms jump.`}</p></div>
                 <div className="card stat reveal"><div className="label">{`False alarms · weeks ${h.retrain.test_weeks}`}</div>
                   <CountUp className="num g" text={`${pct(h.retrain.fpr_before.zerodrift)} → ${pct(h.retrain.fpr_after.zerodrift)}`} />
                   <p>{`ZeroDrift trained on weeks 1-12, then on recent weeks 37-48. LightGBM: ${pct(h.retrain.fpr_before.lgbm)} → ${pct(h.retrain.fpr_after.lgbm)}.`}</p></div>
