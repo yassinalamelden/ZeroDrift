@@ -125,3 +125,55 @@ wifi:                        # issue #15: network logs next to the file verdicts
       subtype: [wlan.fc.type_subtype]
       length: [frame.len]
       label: [Label, label, class]
+  data:                      # part 1: the WPA3 Attacks Dataset (data/wifi.py)
+    raw_dir: data/raw/wpa3   # git-ignored
+    label: [Label, label, class, Class]  # first name found is the label column (check: python -m data.wifi)
+    normal: [Normal, normal, Benign, benign]  # the label value of normal traffic
+    drop:                    # identifiers: exact names, or a prefix when it ends with "."
+      [wlan.sa, wlan.da, wlan.ta, wlan.ra, wlan.bssid, wlan.addr, wlan.staa, wlan.ssid, wlan_mgt.ssid, wlan.seq,
+       wlan.fixed.timestamp, frame.number, frame.time, frame.time_epoch, frame.time_relative, frame.time_delta,
+       frame.time_delta_displayed, eth., arp.src., arp.dst., ip.src, ip.dst, ip.addr, ip.id, ip.checksum, ipv6.,
+       tcp.srcport, tcp.dstport, tcp.port, tcp.seq, tcp.ack, tcp.checksum, tcp.stream, udp.srcport, udp.dstport,
+       udp.port, udp.checksum, udp.stream, dns.id, dns.qry.name, dns.a, http.host, http.request.uri, tls.handshake.random,
+       radiotap.mactime, wlan_radio.timestamp, radiotap.timestamp.ts,
+       data, data.data, tcp.payload, udp.payload, tcp.ack_raw, tcp.seq_raw, tcp.time_relative, udp.time_relative,
+       http.file_data, http.request.full_uri, http.request.line, http.request.uri.path, http.request.uri.query,
+       http.request.uri.query.parameter, http.response.line, http.location, http.referer, http.server,
+       dns.resp.name, dns.ptr.domain_name, dhcp.hw.mac_addr, dhcp.id, dhcp.ip., dhcp.option.dhcp_server_id,
+       dhcp.option.router, dhcp.client_id.duid_ll_hw_type, eapol.keydes.key, eapol.keydes.replay_counter,
+       wlan.rsn.ie.igtk.kde.igtk]
+    radio: [radiotap., wlan_radio.]  # dropped too with --no-radio: tests whether the model relies on the lab's radios
+    max_rows_per_class: 100000  # per capture and class, thinned evenly over time; small attacks keep every frame
+    split: [0.70, 0.15, 0.15]     # train / validation / test, in time order within each capture and class
+    gap: 0.01                     # share of each group left out at each cut
+    min_class_rows: 50            # classes with fewer training frames are left out
+    max_categories: 16            # one-hot values kept per text column
+    clip: 5.0
+  lgbm:                      # settings picked by --tune on validation macro F1 (results/wifi_tuning.csv)
+    rounds: 600
+    patience: 30             # rounds without a better validation macro F1
+    params: {objective: multiclass, learning_rate: 0.03, num_leaves: 15, min_data_in_leaf: 1000, feature_fraction: 0.9,
+             bagging_fraction: 0.9, bagging_freq: 1, verbose: -1}
+  mlp:
+    block_dims: [256, 256, 128]
+    dropout: 0.2
+    epochs: 30
+    batch_size: 1024
+    lr: 1.0e-3
+    weight_decay: 1.0e-4
+    class_weights: sqrt      # balanced (1/count) | sqrt (1/sqrt(count)) | none; balanced made normal frames look like RogueAP
+    patience: 5              # epochs without a better validation macro F1
+  tune:                      # --tune: LightGBM settings tried on validation only (results/wifi_tuning.csv)
+    pick_by: val_macro_f1    # decided before the search: the measure training also stops on
+    rounds: 600
+    grid:
+      learning_rate: [0.1, 0.03]
+      num_leaves: [15, 63]
+      min_data_in_leaf: [50, 1000]
+  drift_check:               # --drift-check: train-period vs test-period normal frames
+    max_rows_per_class: 20000
+    rounds: 100
+  unseen:                    # --unseen trains each model 11 more times, so on less data
+    max_rows_per_class: 20000
+    lgbm_rounds: 300         # the tuned learning rate (0.03) needs more rounds
+    mlp_epochs: 10

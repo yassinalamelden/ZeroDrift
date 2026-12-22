@@ -1,0 +1,2 @@
+timestamp,run,normal_frames,roc_auc,top1,top2,top3,top4,top5
+2026-12-22T18:50:15,wifi_drift_check,179925,0.8056607335418449,frame.len (27.9%),radiotap.dbm_antsignal (20.5%),wlan.duration (15.6%),ip.proto (6.1%),wlan_radio.duration (5.6%)
