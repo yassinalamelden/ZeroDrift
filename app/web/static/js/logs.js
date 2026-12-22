@@ -1,0 +1,328 @@
+// The /logs page (issue #15): upload network logs, then read the cards, devices, timeline and events.
+// Everything from a log is written as text (textContent through ZD.el), never as HTML.
+"use strict";
+
+(() => {
+  const { el, $, api, toast, css } = ZD;
+  const PAGE = 100;
+  const state = { id: null, info: null, filters: {}, offset: 0, total: 0, rows: [], selected: null, timeline: null, hover: null };
+
+  // ---- formats
+  const iso = (ts) => new Date(ts * 1000).toISOString().replace("T", " ");
+  const when = (ts) => (ts == null ? "–" : ts > 1e9 ? iso(ts).slice(11, 23) : `+${ts.toFixed(3)} s`);
+  const whenFull = (ts) => (ts == null ? "–" : ts > 1e9 ? `${iso(ts).slice(0, 23)} UTC` : `${ts.toFixed(6)} s from the capture start`);
+  const span = (s) => (s >= 120 ? `${(s / 60).toFixed(1)} min` : s >= 1 ? `${s.toFixed(1)} s` : `${(s * 1000).toFixed(0)} ms`);
+  const num = (n) => Number(n || 0).toLocaleString("en-US");
+  const bytes = (b) => (b == null ? "–" : b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+  const FORMATS = { "zeek-tsv": "Zeek TSV", "zeek-json": "Zeek JSON", "wireshark-csv": "Wireshark CSV" };
+
+  // ---- upload
+  function setWarnings(list, error) {
+    const box = $("#warnings");
+    box.replaceChildren(...list.map((w) => el("li", { class: error ? "err" : undefined, text: w })));
+  }
+
+  async function send(files) {
+    if (!files.length) return;
+    const fd = new FormData();
+    for (const f of files) fd.append("files", f, f.name);
+    await open(() => api("/api/logs", { method: "POST", body: fd }), `Reading ${files.length} file${files.length > 1 ? "s" : ""}…`);
+  }
+
+  async function open(request, busy) {
+    setWarnings([busy]);
+    try {
+      if (state.id) await api(`/api/logs/${state.id}`, { method: "DELETE" }).catch(() => {});
+      const info = await request();
+      state.id = info.id;
+      state.info = info;
+      state.filters = {};
+      state.offset = 0;
+      state.selected = null;
+      setWarnings(info.warnings);
+      $("#loaded").hidden = false;
+      $("#loaded-text").textContent = `${info.sample ? "Sample: " : ""}${info.files.join(", ")} · ${info.formats.map((f) => FORMATS[f] || f).join(" + ")} · `
+        + `${num(info.events)} events · ${num(info.devices)} devices · ${span(info.end - info.start)}`;
+      fillSelect($("#f-protocol"), "All protocols", info.protocols);
+      fillSelect($("#f-type"), "All event types", info.event_types);
+      $("#view").hidden = false;
+      const [summary, timeline] = await Promise.all([api(`/api/logs/${state.id}/summary`), api(`/api/logs/${state.id}/timeline`)]);
+      renderCards(summary.cards);
+      renderDevices(summary);
+      state.timeline = timeline;
+      drawTimeline();
+      renderDetail(null);
+      await loadEvents();
+    } catch (e) {
+      setWarnings([e.message], true);
+    }
+  }
+
+  async function forget() {
+    if (!state.id) return;
+    await api(`/api/logs/${state.id}`, { method: "DELETE" }).catch(() => {});
+    state.id = null;
+    $("#view").hidden = true;
+    $("#loaded").hidden = true;
+    $("#file").value = "";
+    setWarnings([]);
+    toast("Upload forgotten: the server no longer holds it.");
+  }
+
+  function fillSelect(select, all, values) {
+    select.replaceChildren(el("option", { value: "", text: all }), ...values.map((v) => el("option", { value: v, text: v })));
+  }
+
+  async function loadSamples() {
+    const select = $("#sample");
+    try {
+      const list = await api("/api/logs/samples");
+      const wanted = new URLSearchParams(location.search).get("sample");  // /logs?sample=<name> opens a sample directly
+      if (wanted && list.some((s) => s.name === wanted)) open(() => api(`/api/logs/samples/${encodeURIComponent(wanted)}`, { method: "POST" }), `Loading the ${wanted} sample…`);
+      select.replaceChildren(el("option", { value: "", text: list.length ? "Load a sample…" : "No samples yet" }),
+        ...list.map((s) => el("option", { value: s.name, title: s.note, text: s.name })));
+      $("#sample-go").disabled = !list.length;
+      if (!list.length) $("#sample-go").title = "Make them with: python scripts/make_sample_logs.py";
+    } catch (e) {
+      $("#sample-go").disabled = true;
+    }
+  }
+
+  // ---- summary cards
+  function renderCards(cards) {
+    $("#cards").replaceChildren(...cards.map((c) => {
+      const flagged = c.key !== "talkers" && c.value > 0;
+      const rows = (c.rows || []).map((r) => el("li", {},
+        el("button", { type: "button", title: `Show ${r.device} in the table`, onclick: () => setFilter({ device: r.device }), text: r.device }),
+        el("span", { text: c.key === "talkers" ? `${num(r.events)} ev · ${bytes(r.bytes)}`
+          : c.key === "bursts" ? `${num(r.count)} at ${when(r.start)}` : num(r.count) })));
+      return el("section", { class: `card lg-card${flagged ? " alert" : ""}${c.applies ? "" : " off"}`, "aria-label": c.title },
+        el("div", { class: "label", text: c.title }),
+        el("div", { class: "num" }, c.applies ? num(c.value) : "n/a", el("small", { text: c.applies ? c.unit : "" })),
+        rows.length ? el("ol", {}, rows) : null,
+        el("p", { class: "foot", text: c.note }));
+    }));
+  }
+
+  // ---- devices (Kismet-style list: alerts first)
+  function renderDevices(summary) {
+    $("#dev-count").textContent = summary.device_total > summary.device_list.length
+      ? `${num(summary.device_list.length)} of ${num(summary.device_total)}` : `${num(summary.device_total)}`;
+    $("#devices").replaceChildren(...summary.device_list.map((d) => el("li", {},
+      el("button", { class: "lg-dev", type: "button", "data-device": d.device, "aria-pressed": "false", onclick: () => setFilter({ device: state.filters.device === d.device ? undefined : d.device }) },
+        el("span", { class: "nm", text: d.device }),
+        el("span", { class: `al${d.alerts ? " on" : ""}`, text: d.alerts ? `${num(d.alerts)} alert${d.alerts > 1 ? "s" : ""}` : "no alerts" }),
+        el("span", { class: "sub", text: `${num(d.events)} events · ${bytes(d.bytes)} · ${(d.protocols || []).join(", ")}` })))));
+    syncDevices();
+  }
+  function syncDevices() {
+    document.querySelectorAll(".lg-dev").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.device === state.filters.device)));
+  }
+
+  // ---- timeline: one lane per device, one cell per time slot; brightness = events, red tick = an alert
+  const LANE = 24, AXIS = 26;
+  function layout() {
+    const t = state.timeline, canvas = $("#timeline");
+    const w = canvas.parentElement.clientWidth;
+    const label = Math.min(130, Math.round(w * 0.3));
+    return { t, canvas, w, label, h: t.lanes.length * LANE + AXIS, cell: (w - label - 12) / (t.lanes[0] ? t.lanes[0].counts.length : 1) };
+  }
+  function drawTimeline() {
+    const t = state.timeline;
+    if (!t) return;
+    const { canvas, w, h, label, cell } = layout();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.height = `${h}px`;
+    const g = canvas.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    if (!t.lanes.length) {
+      g.fillStyle = css("--muted");
+      g.font = `12px ${css("--mono")}`;
+      g.fillText("No device events to draw.", 12, 20);
+      return;
+    }
+    const max = Math.max(1, ...t.lanes.flatMap((l) => l.counts));
+    const accent = css("--accent"), danger = css("--danger"), muted = css("--muted"), line = css("--line"), text = css("--text");
+    g.font = `11px ${css("--mono")}`;
+    g.textBaseline = "middle";
+    t.lanes.forEach((lane, i) => {
+      const y = i * LANE;
+      const chosen = lane.device === state.filters.device;
+      g.fillStyle = chosen ? accent : lane.device === "other devices" ? muted : text;
+      g.fillText(lane.device, 10, y + LANE / 2, label - 16);
+      g.fillStyle = line;
+      g.fillRect(label, y + LANE - 1, w - label - 12, 1);
+      lane.counts.forEach((c, j) => {
+        if (!c) return;
+        const x = label + j * cell;
+        g.globalAlpha = 0.18 + 0.82 * Math.sqrt(c / max);
+        g.fillStyle = accent;
+        g.fillRect(x + 1, y + 4, Math.max(1, cell - 2), LANE - 9);
+        g.globalAlpha = 1;
+        if (lane.alerts[j]) { g.fillStyle = danger; g.fillRect(x + 1, y + 2, Math.max(2, cell - 2), 3); }
+      });
+      if (state.hover && state.hover.lane === i) {
+        g.strokeStyle = text;
+        g.lineWidth = 1;
+        g.strokeRect(label + state.hover.bucket * cell + 0.5, y + 1.5, cell - 1, LANE - 4);
+      }
+    });
+    g.fillStyle = muted;
+    g.textBaseline = "alphabetic";
+    const yAxis = t.lanes.length * LANE + 18;
+    g.textAlign = "left"; g.fillText(when(t.start), label, yAxis);
+    g.textAlign = "right"; g.fillText(when(t.end), w - 12, yAxis);
+    if (w - label > 380) { g.textAlign = "center"; g.fillText(`slot = ${span(t.bucket_s)}`, label + (w - label - 12) / 2, yAxis); }
+    g.textAlign = "left";
+  }
+  function hit(e) {
+    if (!state.timeline || !state.timeline.lanes.length) return null;
+    const { canvas, label, cell, t } = layout();
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    const lane = Math.floor(y / LANE), bucket = Math.floor((x - label) / cell);
+    if (lane < 0 || lane >= t.lanes.length || bucket < 0 || bucket >= t.lanes[0].counts.length) return null;
+    return { lane, bucket, x, y };
+  }
+  function hover(e) {
+    const h = hit(e), tip = $("#tl-tip");
+    state.hover = h;
+    drawTimeline();
+    if (!h) { tip.hidden = true; return; }
+    const t = state.timeline, lane = t.lanes[h.lane], a = t.start + h.bucket * t.bucket_s;
+    tip.replaceChildren(el("b", { text: lane.device }), el("br"),
+      el("span", { class: "t", text: `${when(a)} – ${when(a + t.bucket_s)}` }), el("br"),
+      `${num(lane.counts[h.bucket])} events`, lane.alerts[h.bucket] ? el("span", { text: ` · ${num(lane.alerts[h.bucket])} alerts` }) : "");
+    tip.hidden = false;
+    const box = $("#tl-box").clientWidth;
+    tip.style.left = `${Math.min(h.x + 14, box - 250)}px`;
+    tip.style.top = `${h.y + 14}px`;
+  }
+  function pick(e) {
+    const h = hit(e);
+    if (!h) return;
+    const t = state.timeline, lane = t.lanes[h.lane], a = t.start + h.bucket * t.bucket_s;
+    setFilter({ device: lane.device === "other devices" ? undefined : lane.device, start: a, end: a + t.bucket_s });
+  }
+
+  // ---- events table + filters
+  function setFilter(change) {
+    Object.assign(state.filters, change);
+    for (const k of Object.keys(state.filters)) if (state.filters[k] === undefined || state.filters[k] === "" || state.filters[k] === false) delete state.filters[k];
+    state.offset = 0;
+    syncDevices();
+    drawTimeline();
+    loadEvents();
+  }
+  function readForm() {
+    setFilter({ protocol: $("#f-protocol").value || undefined, event_type: $("#f-type").value || undefined,
+                alert: $("#f-alert").checked || undefined, q: $("#f-q").value.trim() || undefined });
+  }
+  function clearFilters() {
+    $("#f-protocol").value = ""; $("#f-type").value = ""; $("#f-alert").checked = false; $("#f-q").value = "";
+    state.filters = {};
+    setFilter({});
+  }
+  function renderActive() {
+    const f = state.filters, chips = [];
+    const chip = (text, keys) => el("button", { class: "chip", type: "button", title: "Remove this filter",
+      onclick: () => setFilter(Object.fromEntries(keys.map((k) => [k, undefined]))), text: `${text} ×` });
+    if (f.device) chips.push(chip(f.device, ["device"]));
+    if (f.start != null) chips.push(chip(`${when(f.start)} – ${when(f.end)}`, ["start", "end"]));
+    if (f.conn) chips.push(chip(`uid ${f.conn}`, ["conn"]));
+    $("#active").replaceChildren(...chips);
+  }
+
+  async function loadEvents() {
+    if (!state.id) return;
+    renderActive();
+    const params = new URLSearchParams({ offset: state.offset, limit: PAGE });
+    for (const [k, v] of Object.entries(state.filters)) params.set(k, v);
+    try {
+      const page = await api(`/api/logs/${state.id}/events?${params}`);
+      state.total = page.total;
+      state.rows = page.rows;
+      renderRows();
+    } catch (e) {
+      setWarnings([e.message], true);
+    }
+  }
+
+  function renderRows() {
+    const body = $("#rows");
+    if (!state.rows.length) {
+      body.replaceChildren(el("tr", { class: "empty" }, el("td", { colspan: "6", text: "No events match these filters." })));
+    } else {
+      body.replaceChildren(...state.rows.map((r) => {
+        const tr = el("tr", { tabindex: "0", class: r.alert ? "flag" : undefined, "aria-selected": String(state.selected === r.id) },
+          el("td", { class: "t", text: when(r.ts) }),
+          el("td", { class: "n", text: r.device || "–" }),
+          el("td", { class: "n c-peer", text: r.peer || "–" }),
+          el("td", { class: "c-proto", text: r.protocol || "–" }),
+          el("td", {}, r.event_type || "–", r.alert ? el("span", { class: "badge missed", text: r.alert }) : null),
+          el("td", { class: "d", text: r.detail || "" }));
+        const choose = () => { state.selected = r.id; renderRows(); renderDetail(r); };
+        tr.addEventListener("click", choose);
+        tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } });
+        return tr;
+      }));
+    }
+    const a = state.total ? state.offset + 1 : 0, b = Math.min(state.offset + PAGE, state.total);
+    $("#page").textContent = `${num(a)}–${num(b)} of ${num(state.total)}`;
+    $("#ev-count").textContent = `${num(state.total)} match`;
+    $("#prev").disabled = state.offset === 0;
+    $("#next").disabled = b >= state.total;
+  }
+
+  // ---- detail pane (Zui-style: the records that share the Zeek connection id)
+  async function renderDetail(r) {
+    $("#dt-empty").hidden = !!r;
+    $("#dt-related").hidden = true;
+    if (!r) { $("#dt-fields").replaceChildren(); return; }
+    const fields = [["Time", whenFull(r.ts)], ["Device", r.device], ["Peer", r.peer], ["Log", r.log], ["Protocol", r.protocol],
+      ["Event", r.event_type], ["Detail", r.detail], ["Bytes", r.bytes == null ? null : bytes(r.bytes)], ["Alert", r.alert],
+      ["Zeek uid", r.uid], ["SHA-256", r.sha256]];
+    $("#dt-fields").replaceChildren(...fields.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: String(v) })]));
+    if (!r.uid) return;
+    try {
+      const page = await api(`/api/logs/${state.id}/events?${new URLSearchParams({ conn: r.uid, limit: 50 })}`);
+      const others = page.rows.filter((x) => x.id !== r.id);
+      if (state.selected !== r.id) return;
+      $("#related").replaceChildren(...(others.length ? others.map((x) => el("li", {}, el("b", { text: `${x.log} · ${x.event_type}` }), ` ${when(x.ts)} · ${x.detail || ""}`))
+        : [el("li", { class: "muted", text: "No other record in this upload shares this connection id." })]),
+        el("li", {}, el("button", { class: "chip", type: "button", onclick: () => setFilter({ conn: r.uid, device: undefined, start: undefined, end: undefined }), text: "Show them in the table" })));
+      $("#dt-related").hidden = false;
+    } catch (e) { /* the upload may have expired; the table shows the error on its next load */ }
+  }
+
+  // ---- wiring
+  function init() {
+    ZD.menu();
+    loadSamples();
+    const drop = $("#drop");
+    $("#file").addEventListener("change", (e) => send([...e.target.files]));
+    ["dragenter", "dragover"].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((n) => drop.addEventListener(n, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+    drop.addEventListener("drop", (e) => send([...e.dataTransfer.files]));
+    $("#sample-go").addEventListener("click", () => {
+      const name = $("#sample").value || ($("#sample").options[1] && $("#sample").options[1].value);
+      if (name) open(() => api(`/api/logs/samples/${encodeURIComponent(name)}`, { method: "POST" }), `Loading the ${name} sample…`);
+    });
+    $("#forget").addEventListener("click", forget);
+    $("#filters").addEventListener("submit", (e) => { e.preventDefault(); readForm(); });
+    ["#f-protocol", "#f-type", "#f-alert"].forEach((s) => $(s).addEventListener("change", readForm));
+    $("#f-clear").addEventListener("click", clearFilters);
+    $("#prev").addEventListener("click", () => { state.offset = Math.max(0, state.offset - PAGE); loadEvents(); });
+    $("#next").addEventListener("click", () => { state.offset += PAGE; loadEvents(); });
+    const canvas = $("#timeline");
+    canvas.addEventListener("mousemove", hover);
+    canvas.addEventListener("mouseleave", () => { state.hover = null; $("#tl-tip").hidden = true; drawTimeline(); });
+    canvas.addEventListener("click", pick);
+    window.addEventListener("zd-theme", drawTimeline);
+    if ("ResizeObserver" in window) new ResizeObserver(() => drawTimeline()).observe($("#tl-box"));
+  }
+  init();
+})();

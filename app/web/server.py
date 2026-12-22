@@ -7,6 +7,8 @@
            embedding map, where it fails, and the team. Every number comes from results/ (app/web/site_data.py).
 /explorer  pick a real test or challenge file and see what ZeroDrift and LightGBM decided, its nearest
            training files, its place on the map, and what allowing more false alarms would change.
+/logs      upload network logs (Zeek TSV or JSON, or a Wireshark CSV of 802.11 frames) and explore devices,
+           a timeline and events, with addresses hashed (app/web/logs.py).
 
 The design follows the team's Figma file (see docs in app/README.md). It reuses the model and data code of
 app/demo.py. Safety: it reads feature vectors and feature records only, never a program file, and it listens
@@ -21,6 +23,7 @@ from pydantic import BaseModel
 
 from app.demo import KINDS, Detector, Result, sigmoid
 from app.web import site_data
+from app.web.logs import LogError, LogStore, UnknownUpload
 from data.dataset import load_split
 from eval.embeddings import load_embeddings, nearest
 from eval.error_analysis import saved_scores
@@ -252,9 +255,13 @@ class WebDetector:
 
 def create_app(web: WebDetector):
     """The FastAPI app. Kept separate from main() so tests can call it without a server."""
-    from fastapi import FastAPI, HTTPException, Query
+    import tempfile
+
+    from fastapi import FastAPI, HTTPException, Query, Request
     from fastapi.responses import FileResponse
     from fastapi.staticfiles import StaticFiles
+    from starlette.concurrency import run_in_threadpool
+    from starlette.datastructures import UploadFile
 
     app = FastAPI(title="ZeroDrift", docs_url="/api/docs", redoc_url=None)
 
@@ -281,6 +288,10 @@ def create_app(web: WebDetector):
     @app.get("/explorer", include_in_schema=False)
     def explorer():
         return FileResponse(STATIC / "explorer.html")
+
+    @app.get("/logs", include_in_schema=False)
+    def logs_page():
+        return FileResponse(STATIC / "logs.html")
 
     @app.get("/report.pdf", include_in_schema=False)
     def report():
@@ -330,6 +341,74 @@ def create_app(web: WebDetector):
     @app.post("/api/record")
     def record(body: Record):
         return safe(web.record, body.text)
+
+    # ---- issue #15: the log viewer. Uploads live in memory only; files are deleted once read.
+    logs = app.state.logs = LogStore(web.cfg, REPO_ROOT)
+
+    def logs_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except LogError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+        except UnknownUpload as e:
+            raise HTTPException(status_code=404, detail=e.args[0]) from None
+
+    def too_large():
+        return HTTPException(status_code=413, detail=f"The upload is over {logs.v['max_upload_mb']} MB. "
+                                                     "Cut the log to a shorter time range.")
+
+    @app.post("/api/logs")
+    async def logs_upload(request: Request):
+        size = request.headers.get("content-length")
+        if size and size.isdigit() and int(size) > logs.max_bytes + 64 * 1024:  # refuse before reading the body
+            raise too_large()
+        form = await request.form(max_files=logs.v["max_files"], max_fields=5)
+        uploads = [f for f in form.getlist("files") if isinstance(f, UploadFile)]
+        saved, total = [], 0
+        try:
+            for up in uploads:
+                tmp = tempfile.NamedTemporaryFile(prefix="zd-log-", delete=False)
+                saved.append((Path(up.filename or "log").name, Path(tmp.name)))
+                with tmp:
+                    while chunk := await up.read(1024 * 1024):
+                        total += len(chunk)
+                        if total > logs.max_bytes:
+                            raise too_large()
+                        tmp.write(chunk)
+            return await run_in_threadpool(logs_call, logs.add, saved)
+        finally:
+            await form.close()
+            for _, path in saved:
+                path.unlink(missing_ok=True)
+
+    @app.get("/api/logs/samples")
+    def logs_samples():
+        return logs.samples()
+
+    @app.post("/api/logs/samples/{name}")
+    def logs_sample(name: str):
+        return logs_call(logs.add_sample, name)
+
+    @app.get("/api/logs/{uid}/events")
+    def logs_events(uid: str, device: str | None = None, protocol: str | None = None, event_type: str | None = None,
+                    log: str | None = None, conn: str | None = Query(None, description="Zeek uid: related records"),
+                    alert: bool = False, q: str | None = Query(None, max_length=80), start: float | None = None,
+                    end: float | None = None, offset: int = 0, limit: int = 100):
+        return logs_call(logs.events, uid, device=device, protocol=protocol, event_type=event_type, log=log,
+                         uid_filter=conn, alert=alert, q=q, start=start, end=end, offset=offset, limit=limit)
+
+    @app.get("/api/logs/{uid}/timeline")
+    def logs_timeline(uid: str, buckets: int | None = None):
+        return logs_call(logs.timeline, uid, buckets)
+
+    @app.get("/api/logs/{uid}/summary")
+    def logs_summary(uid: str):
+        return logs_call(logs.summary, uid)
+
+    @app.delete("/api/logs/{uid}")
+    def logs_delete(uid: str):
+        logs_call(logs.delete, uid)
+        return {"deleted": uid}
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     figures = REPO_ROOT / web.cfg["paths"]["figures"]

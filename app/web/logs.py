@@ -1,0 +1,529 @@
+"""Issue #15 part 2: the log viewer behind the /logs page.
+
+A user uploads network logs; this module reads them into one table of events, keeps it in memory for a short
+time, and answers the page's questions: which devices are there, what happened when, and what looks wrong.
+
+Formats (one upload can mix them, e.g. conn.log + dns.log + files.log):
+  Zeek TSV      the default Zeek format: #separator, #path and #fields header lines, then tab-separated rows
+  Zeek JSON     one JSON object per line (Zeek's json-logs policy), with ts, uid, id.orig_h, ...
+  Wireshark CSV one 802.11 frame per row with Wireshark field names (the WPA3 Attacks Dataset's format);
+                the column names are in config (wifi.viewer.csv)
+
+Privacy: every MAC and IP address is replaced by a keyed hash (HMAC-SHA256 with a secret salt) as it is read,
+shown as dev-1a2b3c4d. Raw addresses are never stored or returned. The salt comes from the environment variable in
+wifi.viewer.salt_env when it is set (device names then stay the same across restarts); otherwise the server makes a
+random one when it starts, which is never shown or saved. Uploaded files are deleted as soon as they are read; the events live in memory
+only, until DELETE, the idle time-out or a server stop.
+
+Safety: logs are read as text. Binary files (program files, PCAP captures) are refused; nothing is run.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import hmac
+import io
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import polars as pl
+
+SCHEMA = {"ts": pl.Float64, "device": pl.String, "peer": pl.String, "protocol": pl.String, "event_type": pl.String,
+          "detail": pl.String, "log": pl.String, "uid": pl.String, "sha256": pl.String, "bytes": pl.Int64,
+          "alert": pl.String}
+HEAD_BYTES = 64 * 1024  # read this much to tell the format
+DISCONNECT = {"deauthentication", "disassociation"}
+
+# 802.11 frame type/subtype (Wireshark's wlan.fc.type_subtype)
+SUBTYPES = {0x00: "association request", 0x01: "association response", 0x02: "reassociation request",
+            0x03: "reassociation response", 0x04: "probe request", 0x05: "probe response", 0x08: "beacon",
+            0x09: "ATIM", 0x0A: "disassociation", 0x0B: "authentication", 0x0C: "deauthentication", 0x0D: "action",
+            0x18: "block ack request", 0x19: "block ack", 0x1A: "PS-poll", 0x1B: "RTS", 0x1C: "CTS", 0x1D: "ACK",
+            0x20: "data", 0x24: "null data", 0x28: "QoS data", 0x2C: "QoS null"}
+
+MAC = re.compile(r"(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f])", re.I)
+IPV6 = re.compile(r"(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+
+
+class LogError(ValueError):
+    """Something wrong with the upload or the request that the user can fix (HTTP 400)."""
+
+
+class UnknownUpload(KeyError):
+    """No upload with this id: never made, deleted or expired (HTTP 404)."""
+
+
+class Hasher:
+    """Keyed hashes for addresses, so the same device keeps one name without its address being kept."""
+
+    def __init__(self, salt: str):
+        self.key = salt.encode()
+        self.cache: dict[str, str] = {}
+
+    def __call__(self, value) -> str | None:
+        value = text(value)
+        if not value:
+            return None
+        value = value.strip().lower().replace("-", ":") if MAC.fullmatch(value.strip()) else value.strip().lower()
+        if value not in self.cache:
+            self.cache[value] = "dev-" + hmac.new(self.key, value.encode(), hashlib.sha256).hexdigest()[:8]
+        return self.cache[value]
+
+    def scrub(self, s: str | None) -> str | None:
+        """Replace every MAC, IPv6 and IPv4 address in free text with its hash."""
+        if not s:
+            return s
+        for pattern in (MAC, IPV6, IPV4):
+            s = pattern.sub(lambda m: self(m.group()) if m.group().strip(":") else m.group(), s)
+        return s
+
+
+def text(v) -> str | None:
+    """A Zeek value as text: unset and empty fields become None, lists are joined."""
+    if v is None:
+        return None
+    if isinstance(v, (list, tuple)):
+        parts = [t for t in (text(x) for x in v) if t]
+        return ",".join(parts) or None
+    s = str(v)
+    return None if s in ("", "-", "(empty)") else s
+
+
+def number(v, kind=float):
+    try:
+        return kind(float(text(v)))
+    except (TypeError, ValueError):
+        return None
+
+
+def to_ts(v) -> float | None:
+    """Zeek time: epoch seconds, or ISO 8601 when Zeek is set to write it."""
+    t = number(v)
+    if t is not None:
+        return t
+    s = text(v)
+    if s:
+        try:
+            return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+# ---------------------------------------------------------------- Zeek rows -> events
+
+def zeek_event(path: str, r: dict, h: Hasher, v: dict) -> tuple:
+    """One Zeek record as (ts, device, peer, protocol, event_type, detail, log, uid, sha256, bytes, alert)."""
+    ts, uid = to_ts(r.get("ts")), text(r.get("uid"))
+    orig, resp = r.get("id.orig_h"), r.get("id.resp_h")
+    if path == "conn":
+        state, proto, service = text(r.get("conn_state")), text(r.get("proto")) or "", text(r.get("service"))
+        size = (number(r.get("orig_bytes"), int) or 0) + (number(r.get("resp_bytes"), int) or 0)
+        dur = number(r.get("duration"))
+        bits = [proto, f"port {text(r.get('id.resp_p')) or '?'}", service, f"state {state}" if state else None,
+                f"{dur:.2f} s" if dur is not None else None, f"{size:,} B"]
+        alert = "failed connection" if state in v["failed_conn_states"] else None
+        return ts, h(orig), h(resp), service or proto or "conn", "connection", " · ".join(b for b in bits if b), \
+            "conn", uid, None, size, alert
+    if path == "dns":
+        rcode, query = text(r.get("rcode_name")), text(r.get("query"))
+        bits = [text(r.get("qtype_name")), query, f"→ {rcode}" if rcode else None, h.scrub(text(r.get("answers")))]
+        alert = "DNS failure" if rcode in v["dns_fail_rcodes"] else None
+        return ts, h(orig), h(resp), "dns", "dns query", " ".join(b for b in bits if b), "dns", uid, None, None, alert
+    if path == "files":
+        # Zeek 5+ writes uid and id.*; older versions write conn_uids, tx_hosts (sender) and rx_hosts (receiver)
+        device = orig or r.get("rx_hosts")
+        peer = resp or r.get("tx_hosts")
+        uid = uid or (text(r.get("conn_uids")) or "").split(",")[0] or None
+        size = number(r.get("seen_bytes"), int) or number(r.get("total_bytes"), int)
+        bits = [text(r.get("source")), text(r.get("mime_type")), text(r.get("filename")),
+                f"{size:,} B" if size is not None else None]
+        sha = (text(r.get("sha256")) or "").lower() or None
+        return ts, h(device), h(peer), (text(r.get("source")) or "files").lower(), "file", \
+            h.scrub(" · ".join(b for b in bits if b)), "files", uid, sha, size, None
+    # any other Zeek log (http, ssl, weird, ...): keep its first few fields as the detail
+    skip = {"ts", "uid", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p", "_path", "_write_ts"}
+    bits = [f"{k}={text(x)}" for k, x in r.items() if k not in skip and text(x)][:5]
+    return ts, h(orig), h(resp), path, path, h.scrub(" ".join(bits)), path, uid, None, None, None
+
+
+def read_zeek_tsv(lines, name: str):
+    """Yield (path, record) from a Zeek TSV log; returns the number of malformed lines skipped."""
+    sep, fields, path, unset, empty = "\t", None, None, "-", "(empty)"
+    skipped = 0
+    for raw in lines:
+        line = raw.rstrip("\r\n")
+        if line.startswith("#separator"):
+            sep = line.split(" ", 1)[1].encode().decode("unicode_escape")
+            continue
+        if line.startswith("#"):
+            key, _, value = line[1:].partition(sep)
+            if key == "fields":
+                fields = value.split(sep)
+            elif key == "path":
+                path = value
+            elif key == "unset_field":
+                unset = value
+            elif key == "empty_field":
+                empty = value
+            continue
+        if not line:
+            continue
+        if fields is None:
+            raise LogError(f"{name}: a Zeek log needs a #fields line before its rows")
+        values = line.split(sep)
+        if len(values) != len(fields):
+            skipped += 1
+            continue
+        yield path or Path(name).name.split(".")[0], {f: (None if x in (unset, empty) else x) for f, x in zip(fields, values)}
+    if skipped:
+        yield None, skipped
+
+
+def read_zeek_json(lines, name: str):
+    skipped = 0
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            skipped += 1
+            continue
+        if not isinstance(r, dict):
+            skipped += 1
+            continue
+        path = r.get("_path") or guess_path(r) or Path(name).name.split(".")[0]
+        yield path, r
+    if skipped:
+        yield None, skipped
+
+
+def guess_path(r: dict) -> str | None:
+    if "conn_state" in r:
+        return "conn"
+    if "query" in r and ("rcode_name" in r or "qtype_name" in r):
+        return "dns"
+    if "fuid" in r:
+        return "files"
+    return None
+
+
+# ---------------------------------------------------------------- Wireshark CSV -> events
+
+def subtype_name(v) -> str:
+    s = text(v)
+    if s is None:
+        return "frame"
+    s = s.split(",")[0].strip()
+    try:
+        code = int(s, 16) if s.lower().startswith("0x") else int(s)
+    except ValueError:
+        return s.lower()  # already a name
+    return SUBTYPES.get(code, f"type 0x{code:02x}")
+
+
+def pick(header: list[str], names: list[str]) -> str | None:
+    return next((n for n in names if n in header), None)
+
+
+def read_wireshark_csv(path: Path, header: list[str], h: Hasher, v: dict) -> pl.DataFrame:
+    c = {k: pick(header, names) for k, names in v["csv"].items()}
+    cols = [x for x in c.values() if x]
+    df = pl.read_csv(path, columns=cols, infer_schema=False)
+    ts = df[c["time"]].cast(pl.Float64, strict=False)
+    if ts.null_count() == len(ts):
+        raise LogError(f"The time column {c['time']} has no numbers; export it as epoch or relative seconds")
+    get = lambda key: df[c[key]].to_list() if c[key] else [None] * df.height  # noqa: E731
+    events = [subtype_name(x) for x in get("subtype")]
+    labels, sizes = get("label"), get("length")
+    details = [" · ".join(b for b in (e, f"{number(n, int)} B" if number(n, int) is not None else None,
+                                      f"dataset label {text(lab)}" if text(lab) else None) if b)
+               for e, n, lab in zip(events, sizes, labels)]
+    return pl.DataFrame({
+        "ts": ts, "device": [h(x) for x in get("source")], "peer": [h(x) for x in get("destination")],
+        "protocol": ["802.11"] * df.height, "event_type": events, "detail": [h.scrub(d) for d in details],
+        "log": ["wifi"] * df.height, "uid": [None] * df.height, "sha256": [None] * df.height,
+        "bytes": [number(n, int) for n in sizes], "alert": [None] * df.height,
+    }, schema=SCHEMA)
+
+
+def mark_bursts(df: pl.DataFrame, window: float, threshold: int) -> pl.DataFrame:
+    """nzyme-style disconnection monitor: deauth + disassoc frames per device per window, at or over a threshold."""
+    win = (pl.col("ts") / window).floor()
+    hits = (df.filter(pl.col("event_type").is_in(list(DISCONNECT)) & pl.col("device").is_not_null())
+              .group_by("device", win.alias("w")).agg(pl.len().alias("n")).filter(pl.col("n") >= threshold))
+    if hits.is_empty():
+        return df
+    flagged = df.with_columns(win.alias("w")).join(hits, on=["device", "w"], how="left")
+    burst = pl.col("n").is_not_null() & pl.col("event_type").is_in(list(DISCONNECT))
+    return flagged.with_columns(pl.when(burst).then(pl.lit("disconnect burst")).otherwise(pl.col("alert")).alias("alert")) \
+                  .drop("w", "n")
+
+
+# ---------------------------------------------------------------- reading one file
+
+def sniff(path: Path, name: str, v: dict) -> tuple[str, list[str] | None]:
+    """Tell the format from the first bytes; refuse binaries."""
+    with open(path, "rb") as f:
+        head = f.read(HEAD_BYTES)
+    if not head.strip():
+        raise LogError(f"{name} is empty")
+    if head.startswith(b"MZ") or b"\x00" in head:
+        raise LogError(f"{name} is a binary file. The viewer reads text logs only and never accepts program files or "
+                       "captures; turn a PCAP into Zeek logs or a Wireshark CSV first.")
+    first = head.decode("utf-8", "replace").lstrip("\ufeff").lstrip()
+    if first.startswith("#separator"):
+        return "zeek-tsv", None
+    if first.startswith("{"):
+        return "zeek-json", None
+    header = next(csv.reader(io.StringIO(first.splitlines()[0])), [])
+    header = [x.strip() for x in header]
+    if pick(header, v["csv"]["time"]) and pick(header, v["csv"]["source"]):
+        return "wireshark-csv", header
+    need = f"one of {v['csv']['time']} and one of {v['csv']['source']}"
+    raise LogError(f"{name}: unsupported format. Upload Zeek logs (TSV or JSON lines) or a Wireshark CSV with {need}.")
+
+
+def read_file(path: Path, name: str, h: Hasher, v: dict) -> tuple[str, pl.DataFrame, list[str]]:
+    fmt, header = sniff(path, name, v)
+    warnings = []
+    if fmt == "wireshark-csv":
+        df = read_wireshark_csv(path, header, h, v)
+    else:
+        reader = read_zeek_tsv if fmt == "zeek-tsv" else read_zeek_json
+        cols = {k: [] for k in SCHEMA}
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for log, r in reader(f, name):
+                if log is None:
+                    warnings.append(f"{name}: {r:,} malformed lines skipped")
+                    continue
+                for k, x in zip(SCHEMA, zeek_event(log, r, h, v)):
+                    cols[k].append(x)
+        df = pl.DataFrame(cols, schema=SCHEMA)
+        files = df.filter(pl.col("log") == "files")
+        if files.height and files["sha256"].null_count() == files.height:
+            warnings.append(f"{name}: files.log has no sha256 values, so its files cannot be matched to ZeroDrift "
+                            "verdicts. Zeek writes SHA-256 only when a script asks for it: add "
+                            "`@load frameworks/files/hash-all-files` to local.zeek (check your Zeek version's docs).")
+    missing = df["ts"].null_count()
+    if missing:
+        warnings.append(f"{name}: {missing:,} events without a time were dropped")
+        df = df.filter(pl.col("ts").is_not_null())
+    if df.is_empty():
+        raise LogError(f"{name} has no events")
+    return fmt, df, warnings
+
+
+# ---------------------------------------------------------------- the store
+
+@dataclass
+class Upload:
+    events: pl.DataFrame
+    formats: list[str]
+    names: list[str]
+    warnings: list[str]
+    used: float
+    sample: bool = False
+    meta: dict = field(default_factory=dict)
+
+
+class LogStore:
+    """Uploads held in memory under random ids, forgotten after the idle time-out, on DELETE, or when full."""
+
+    def __init__(self, cfg: dict, root: Path | None = None):
+        self.v = cfg["wifi"]["viewer"]
+        self.root = root
+        self.max_bytes = int(self.v["max_upload_mb"] * 1024 * 1024)
+        self.items: dict[str, Upload] = {}
+        self.lock = threading.Lock()
+        self.now = time.monotonic
+        salt = os.environ.get(self.v["salt_env"], "")
+        self.salt_from_env = len(salt) >= 8
+        self.salt = salt if self.salt_from_env else secrets.token_hex(32)  # random for this server run
+
+    def hasher(self) -> Hasher:
+        return Hasher(self.salt)
+
+    # -- uploads
+
+    def add(self, files: list[tuple[str, Path]], sample: bool = False) -> dict:
+        """Read the saved files (name, path) into one upload. The caller deletes the files afterwards."""
+        h = self.hasher()
+        if not files:
+            raise LogError("Choose at least one log file")
+        frames, formats, warnings = [], [], []
+        for name, path in files:
+            fmt, df, warn = read_file(path, name, h, self.v)
+            frames.append(df)
+            formats.append(fmt)
+            warnings += warn
+        events = pl.concat(frames).sort("ts", maintain_order=True)
+        events = mark_bursts(events, self.v["burst_window_s"], self.v["burst_threshold"]).with_row_index("id")
+        upload = Upload(events, sorted(set(formats)), [n for n, _ in files], warnings, self.now(), sample)
+        uid = secrets.token_urlsafe(12)
+        with self.lock:
+            self.purge()
+            while len(self.items) >= self.v["max_sessions"]:
+                del self.items[min(self.items, key=lambda k: self.items[k].used)]
+            self.items[uid] = upload
+        return {"id": uid, **self.overview(upload)}
+
+    def purge(self) -> None:
+        limit = self.now() - 60 * self.v["ttl_minutes"]
+        for k in [k for k, u in self.items.items() if u.used < limit]:
+            del self.items[k]
+
+    def get(self, uid: str) -> Upload:
+        with self.lock:
+            self.purge()
+            if uid not in self.items:
+                raise UnknownUpload("This upload is not here any more (deleted, expired after "
+                                    f"{self.v['ttl_minutes']} idle minutes, or the server restarted). Upload it again.")
+            self.items[uid].used = self.now()
+            return self.items[uid]
+
+    def delete(self, uid: str) -> None:
+        with self.lock:
+            if self.items.pop(uid, None) is None:
+                raise UnknownUpload("No such upload")
+
+    def samples(self) -> list[dict]:
+        folder = self.sample_dir()
+        if folder is None:
+            return []
+        out = []
+        for d in sorted(p for p in folder.iterdir() if p.is_dir()):
+            files = sorted(p for p in d.iterdir() if p.is_file() and p.name.lower() != "readme.txt")
+            if files:
+                note = d / "README.txt"
+                out.append({"name": d.name, "files": [p.name for p in files],
+                            "note": note.read_text(encoding="utf-8").strip() if note.exists() else ""})
+        return out
+
+    def sample_dir(self) -> Path | None:
+        folder = Path(self.v["sample_dir"])
+        if not folder.is_absolute() and self.root is not None:
+            folder = self.root / folder
+        return folder if folder.is_dir() else None
+
+    def add_sample(self, name: str) -> dict:
+        found = next((s for s in self.samples() if s["name"] == name), None)
+        if found is None:
+            raise UnknownUpload(f"No sample called {name!r}. Make the samples with: python scripts/make_sample_logs.py")
+        d = self.sample_dir() / found["name"]
+        return self.add([(f, d / f) for f in found["files"]], sample=True)
+
+    # -- questions the page asks
+
+    def overview(self, u: Upload) -> dict:
+        e = u.events
+        return {"formats": u.formats, "files": u.names, "events": e.height, "devices": e["device"].n_unique(),
+                "start": e["ts"].min(), "end": e["ts"].max(), "warnings": u.warnings, "sample": u.sample,
+                "logs": dict(e.group_by("log").agg(pl.len()).sort("log").iter_rows()),
+                "protocols": sorted(x for x in e["protocol"].unique().to_list() if x),
+                "event_types": sorted(x for x in e["event_type"].unique().to_list() if x)}
+
+    def events(self, uid: str, device: str | None = None, protocol: str | None = None, event_type: str | None = None,
+               log: str | None = None, uid_filter: str | None = None, alert: bool = False, q: str | None = None,
+               start: float | None = None, end: float | None = None, offset: int = 0, limit: int = 100) -> dict:
+        if not 1 <= limit <= self.v["page_size_max"]:
+            raise LogError(f"limit must be between 1 and {self.v['page_size_max']}")
+        if offset < 0:
+            raise LogError("offset must be 0 or more")
+        e = self.get(uid).events
+        conds = []
+        if device:
+            conds.append((pl.col("device") == device) | (pl.col("peer") == device))
+        for col, value in (("protocol", protocol), ("event_type", event_type), ("log", log), ("uid", uid_filter)):
+            if value:
+                conds.append(pl.col(col) == value)
+        if alert:
+            conds.append(pl.col("alert").is_not_null())
+        if q:
+            conds.append(pl.col("detail").str.to_lowercase().str.contains(q.lower()[:80], literal=True))
+        if start is not None:
+            conds.append(pl.col("ts") >= start)
+        if end is not None:
+            conds.append(pl.col("ts") <= end)
+        if conds:
+            e = e.filter(pl.all_horizontal(conds))
+        return {"total": e.height, "offset": offset, "limit": limit, "rows": e.slice(offset, limit).to_dicts()}
+
+    def timeline(self, uid: str, buckets: int | None = None) -> dict:
+        n = buckets or self.v["timeline_buckets"]
+        if not 4 <= n <= 400:
+            raise LogError("buckets must be between 4 and 400")
+        e = self.get(uid).events.filter(pl.col("device").is_not_null())
+        if e.is_empty():
+            return {"start": None, "end": None, "bucket_s": None, "lanes": []}
+        t0, t1 = e["ts"].min(), e["ts"].max()
+        width = max((t1 - t0) / n, 1e-6)
+        ranked = (e.group_by("device").agg(pl.col("alert").is_not_null().sum().alias("a"), pl.len().alias("n"))
+                   .sort(["a", "n", "device"], descending=[True, True, False]))
+        top = ranked["device"].head(self.v["timeline_lanes"]).to_list()
+        lane = pl.when(pl.col("device").is_in(top)).then(pl.col("device")).otherwise(pl.lit("other devices"))
+        b = ((pl.col("ts") - t0) / width).floor().cast(pl.Int64).clip(0, n - 1)
+        agg = e.group_by(lane.alias("lane"), b.alias("b")).agg(pl.len().alias("n"), pl.col("alert").is_not_null().sum().alias("a"))
+        lanes = []
+        for name in top + (["other devices"] if len(ranked) > len(top) else []):
+            part = agg.filter(pl.col("lane") == name)
+            counts, alerts = [0] * n, [0] * n
+            for _, i, c, a in part.iter_rows():
+                counts[i], alerts[i] = int(c), int(a)
+            lanes.append({"device": name, "counts": counts, "alerts": alerts})
+        return {"start": t0, "end": t1, "bucket_s": width, "lanes": lanes}
+
+    def summary(self, uid: str) -> dict:
+        u = self.get(uid)
+        e = u.events
+        has = lambda log: (e["log"] == log).any()  # noqa: E731
+
+        def top(frame: pl.DataFrame, k: int = 5) -> list[dict]:
+            return (frame.filter(pl.col("device").is_not_null()).group_by("device").agg(pl.len().alias("count"))
+                    .sort(["count", "device"], descending=[True, False]).head(k).to_dicts())
+
+        talkers = (e.filter(pl.col("device").is_not_null()).group_by("device")
+                    .agg(pl.len().alias("events"), pl.col("bytes").sum().alias("bytes"))
+                    .sort(["events", "device"], descending=[True, False]).head(5).to_dicts())
+        failed = e.filter(pl.col("alert") == "failed connection")
+        dns = e.filter(pl.col("alert") == "DNS failure")
+        burst_rows = e.filter(pl.col("alert") == "disconnect burst")
+        w = self.v["burst_window_s"]
+        bursts = (burst_rows.group_by("device", (pl.col("ts") / w).floor().alias("w"))
+                  .agg(pl.col("ts").min().alias("start"), pl.len().alias("count"))
+                  .sort(["count", "start"], descending=[True, False]))
+        cards = [
+            {"key": "talkers", "title": "Top talkers", "value": e["device"].n_unique(), "unit": "devices",
+             "applies": True, "rows": talkers, "note": "Events and bytes per device."},
+            {"key": "failed", "title": "Failed connections", "value": failed.height, "unit": "connections",
+             "applies": bool(has("conn")), "rows": top(failed),
+             "note": f"Zeek conn_state in {', '.join(self.v['failed_conn_states'])}." if has("conn")
+             else "Needs a Zeek conn.log."},
+            {"key": "dns", "title": "DNS failures", "value": dns.height, "unit": "queries",
+             "applies": bool(has("dns")), "rows": top(dns),
+             "note": f"Answer code {', '.join(self.v['dns_fail_rcodes'])}." if has("dns") else "Needs a Zeek dns.log."},
+            {"key": "bursts", "title": "Disconnect bursts", "value": bursts.height, "unit": "bursts",
+             "applies": bool(has("wifi")), "rows": bursts.head(5).select("device", "start", "count").to_dicts(),
+             "note": (f"Deauthentication + disassociation frames from one device, {self.v['burst_threshold']} or more "
+                      f"in {w} s." if has("wifi") else "Needs 802.11 frames (a Wireshark CSV); Zeek logs have none.")},
+        ]
+        dev = pl.concat([e.select(pl.col("device").alias("d"), "ts", "bytes", "alert", "protocol"),
+                         e.select(pl.col("peer").alias("d"), "ts", pl.lit(None, pl.Int64).alias("bytes"),
+                                  pl.lit(None, pl.String).alias("alert"), "protocol")]).filter(pl.col("d").is_not_null())
+        devices = (dev.group_by("d").agg(pl.len().alias("events"), pl.col("bytes").sum().alias("bytes"),
+                                         pl.col("alert").is_not_null().sum().alias("alerts"),
+                                         pl.col("ts").min().alias("first"), pl.col("ts").max().alias("last"),
+                                         pl.col("protocol").unique().sort().head(4).alias("protocols"))
+                   .rename({"d": "device"}).sort(["alerts", "events", "device"], descending=[True, True, False]))
+        return {**self.overview(u), "cards": cards, "device_list": devices.head(200).to_dicts(),
+                "device_total": devices.height}
