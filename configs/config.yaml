@@ -118,6 +118,8 @@ wifi:                        # issue #15: network logs next to the file verdicts
     dns_fail_rcodes: [NXDOMAIN, SERVFAIL, REFUSED]
     salt_env: ZERODRIFT_LOG_SALT  # secret for hashing addresses; unset = a random one each server start
     sample_dir: data/raw/sample_logs  # made by scripts/make_sample_logs.py (git-ignored)
+    model: checkpoints/wifi/mlp.pt  # Wi-Fi model that scores uploaded frames (python -m train.train_wifi)
+    model_min_columns: 0.9  # share of the model's columns a CSV needs before its frames are scored
     csv:                     # Wireshark-field CSV (the WPA3 Attacks Dataset): first name found is used
       time: [frame.time_epoch, frame.time_relative]
       source: [wlan.sa, wlan.ta]
