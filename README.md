@@ -44,7 +44,8 @@ data/                 WP1 loader, preprocessing and data report (zips in data/ra
 models/               WP3 residual MLP encoder, heads, checkpoints
 train/                training scripts: LightGBM, ZeroDrift
 eval/                 evaluate.py, shared by every model, plots.py (figures), embeddings.py and error_analysis.py (WP5)
-app/                  Gradio demo: python -m app.demo
+app/                  Gradio demo (python -m app.demo) and the live web demo (python -m app.web.server)
+website/              final website: static Next.js export of the story page and the explorer, on GitHub Pages
 report/               report sections, slides, figures/
 results/              metrics CSVs (tracked) -> report tables
 tests/                run with: python -m pytest
@@ -112,6 +113,8 @@ python -m eval.embeddings                # family test + UMAP map of the ZeroDri
 python -m eval.error_analysis            # which challenge files are missed, and why
 python -m eval.plots                     # every figure of the report
 python -m app.demo                       # Gradio demo at http://127.0.0.1:7860
+python -m app.web.server                 # live web demo (story page, explorer, logs) at http://127.0.0.1:8000
+python -m scripts.build_site_data        # data of the final website, then see website/README.md
 ```
 
 These need the checkpoint in `checkpoints/<file_type>/zerodrift.pt`. Details are in [eval/README.md](eval/README.md) and [app/README.md](app/README.md).
