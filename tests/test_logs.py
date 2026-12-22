@@ -259,6 +259,7 @@ def client(tiny, monkeypatch):
     from app.web.server import WebDetector, create_app
 
     monkeypatch.setenv("ZERODRIFT_LOG_SALT", SALT)
+    tiny["wifi"]["viewer"]["model"] = str(tiny["paths"]["checkpoints"]) + "/wifi/none.pt"  # no Wi-Fi model in these tests
     return TestClient(create_app(WebDetector(tiny)))
 
 
@@ -326,3 +327,101 @@ def test_logs_page_assets_and_links(client):
         assert client.get(path).status_code == 200, path
     assert 'href="/logs"' in client.get("/").text and 'href="/logs"' in client.get("/explorer").text
     assert isinstance(client.get("/api/logs/samples").json(), list)
+
+
+# ---- the Wi-Fi model scoring uploaded frames (app/web/wifi_model.py)
+
+def frames_csv(n: int = 400, addresses: bool = True, drop: tuple = ()) -> str:
+    """Wireshark-style frames in the dataset's format: normal traffic, then deauthentication frames (5 a second,
+    under the burst rule, so only the model flags them)."""
+    import numpy as np
+
+    rng = np.random.default_rng(1)
+    cols = ["frame.time_epoch", "wlan.fc.type_subtype", "frame.len", "wlan.fc.retry", "radiotap.dbm_antsignal", "Label"]
+    if addresses:
+        cols.insert(1, "wlan.sa")
+    cols = [c for c in cols if c not in drop]
+    rows = [",".join(cols)]
+    for i in range(n):
+        attack = i >= n // 2
+        v = {"frame.time_epoch": f"{1000 + i * 0.2:.3f}", "wlan.sa": "02:aa:bb:cc:dd:09" if attack else "02:aa:bb:cc:dd:01",
+             "wlan.fc.type_subtype": "0x000c" if attack else str(rng.choice(["0x0028", "0x0008"])),
+             "frame.len": str(26 if attack else int(rng.integers(60, 1500))), "wlan.fc.retry": "False",
+             "radiotap.dbm_antsignal": str(-40 if attack else -60), "Label": "Deauth" if attack else "Normal"}
+        rows.append(",".join(v[c] for c in cols))
+    return "\n".join(rows) + "\n"
+
+
+@pytest.fixture
+def scorer(tmp_path):
+    """A small Wi-Fi checkpoint in the format train/train_wifi.py saves, trained a few steps to tell the two apart."""
+    import io as _io
+
+    import polars as pl
+    import torch
+
+    from app.web.wifi_model import WifiScorer
+    from data.wifi import Featurizer
+    from models.wifi_mlp import WifiMLP
+
+    df = pl.read_csv(_io.StringIO(frames_csv()), infer_schema=False)
+    y = torch.tensor((df["Label"] == "Deauth").cast(pl.Int64).to_numpy())
+    f = Featurizer.fit(df.drop("Label", "frame.time_epoch", "wlan.sa"), max_categories=8)
+    x = torch.from_numpy(f.transform(df))
+    torch.manual_seed(0)
+    model = WifiMLP(x.shape[1], 2, [16, 8], 0.0)
+    opt = torch.optim.Adam(model.parameters(), lr=0.01)
+    for _ in range(60):
+        opt.zero_grad()
+        torch.nn.functional.cross_entropy(model(x), y).backward()
+        opt.step()
+    path = tmp_path / "mlp.pt"
+    torch.save({"classes": ["Normal", "Deauth"], "featurizer": f, "threshold": 0.5, "features": f.names(),
+                "state": model.state_dict(), "block_dims": [16, 8], "dropout": 0.0}, path)
+    return WifiScorer(path)
+
+
+def test_wifi_frames_are_scored_and_flagged_frames_become_alerts(monkeypatch, tmp_path, scorer):
+    import io as _io
+
+    import polars as pl
+    import torch
+
+    monkeypatch.setenv("ZERODRIFT_LOG_SALT", SALT)
+    store = LogStore(load_config(seed=False), scorer=scorer)
+    info = store.add(save(tmp_path, {"frames.csv": frames_csv()}))
+    assert info["model_threshold"] == 0.5 and info["warnings"] == []
+    e = store.get(info["id"]).events.sort("ts")
+    # the same numbers as running the model by hand on the featurized frames
+    df = pl.read_csv(_io.StringIO(frames_csv()), infer_schema=False)
+    with torch.no_grad():
+        p = torch.softmax(scorer.model(torch.from_numpy(scorer.featurizer.transform(df))), dim=-1)
+    assert e["score"].to_numpy() == pytest.approx((1 - p[:, 0]).numpy(), abs=1e-6)
+    assert set(e["predicted"]) == {"Deauth"} and e["label"].to_list() == df["Label"].to_list()
+    flagged = e.filter(pl.col("score") > 0.5)
+    assert flagged.height and (flagged["alert"] == "Wi-Fi model: Deauth").all()
+    assert e.filter(pl.col("score") <= 0.5)["alert"].is_null().all()
+    card = next(c for c in store.summary(info["id"])["cards"] if c["key"] == "model")
+    assert card["applies"] and card["value"] == flagged.height
+    attack_rate = (e.filter(pl.col("label") == "Deauth")["score"] > 0.5).mean()
+    assert f"attack frames flagged {attack_rate:.1%}" in card["note"] and "untested" in card["note"]
+    assert not [raw for raw in RAW if raw in json.dumps(store.events(info["id"], limit=500)["rows"])]
+
+
+def test_wifi_csv_without_the_model_columns_or_addresses(monkeypatch, tmp_path, scorer):
+    monkeypatch.setenv("ZERODRIFT_LOG_SALT", SALT)
+    store = LogStore(load_config(seed=False), scorer=scorer)
+    # too few of the model's columns: shown, not scored, and the page says why
+    thin = store.add(save(tmp_path, {"thin.csv": frames_csv(drop=("frame.len", "wlan.fc.retry", "radiotap.dbm_antsignal"))}))
+    assert any("columns the Wi-Fi model reads" in w for w in thin["warnings"])
+    assert store.get(thin["id"]).events["score"].is_null().all()
+    assert not next(c for c in store.summary(thin["id"])["cards"] if c["key"] == "model")["applies"]
+    # no 802.11 addresses (like the WPA3 Attacks Dataset's CSVs): one lane for all frames, still scored
+    bare = store.add(save(tmp_path, {"bare.csv": frames_csv(addresses=False)}))
+    assert any("no 802.11 address fields" in w for w in bare["warnings"])
+    assert bare["devices"] == 1 and store.get(bare["id"]).events["score"].is_not_null().all()
+    assert [l["device"] for l in store.timeline(bare["id"])["lanes"]] == ["all frames"]
+    # no model on the server: frames are shown without scores
+    plain = LogStore(load_config(seed=False))
+    info = plain.add(save(tmp_path, {"frames.csv": frames_csv()}))
+    assert plain.get(info["id"]).events["score"].is_null().all() and info["model_threshold"] is None

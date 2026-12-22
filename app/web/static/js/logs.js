@@ -43,7 +43,7 @@
       setWarnings(info.warnings);
       $("#loaded").hidden = false;
       $("#loaded-text").textContent = `${info.sample ? "Sample: " : ""}${info.files.join(", ")} · ${info.formats.map((f) => FORMATS[f] || f).join(" + ")} · `
-        + `${num(info.events)} events · ${num(info.devices)} devices · ${span(info.end - info.start)}`;
+        + `${num(info.events)} events · ${num(info.devices)} device${info.devices === 1 ? "" : "s"} · ${span(info.end - info.start)}`;
       fillSelect($("#f-protocol"), "All protocols", info.protocols);
       fillSelect($("#f-type"), "All event types", info.event_types);
       $("#view").hidden = false;
@@ -339,6 +339,13 @@
     const fields = [["Time", whenFull(r.ts)], ["Device", r.device], ["Peer", r.peer], ["Log", r.log], ["Protocol", r.protocol],
       ["Event", r.event_type], ["Detail", r.detail], ["Bytes", r.bytes == null ? null : bytes(r.bytes)], ["Alert", r.alert],
       ["Zeek uid", r.uid], ["SHA-256", r.sha256]];
+    if (r.score != null) {
+      const thr = state.info.model_threshold;
+      const over = thr != null && r.score > thr;
+      fields.push(["Wi-Fi model", `score ${r.score.toFixed(3)} (1 − P(normal))${thr == null ? "" : over
+        ? ` · over the threshold ${thr.toFixed(3)}: flagged as ${r.predicted}` : ` · under the threshold ${thr.toFixed(3)}: looks normal`}`]);
+    }
+    if (r.label) fields.push(["Dataset label", r.label]);
     const file = r.log === "files" ? state.files.find((f) => f.id === r.id) : null;
     if (file) {
       const v = file.verdict;

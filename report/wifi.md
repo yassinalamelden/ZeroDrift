@@ -27,7 +27,7 @@ That gives 12 classes: normal traffic and 11 attacks. The disassociation tool al
 
 **Split in time.** Inside each capture, the frames of each class are cut in time order: the first 70% for training, the next 15% for validation and the last 15% for test, with 1% of each group left out at each cut so neighbouring frames do not leak across. Splitting per class keeps an attack that happens in one burst from landing only in the training part. Result: 755,858 training, 142,406 validation and 153,347 test frames.
 
-**Dropped columns.** Addresses (MAC, IP, the addresses inside ARP, DHCP and DNS answers), SSIDs, frame numbers, raw times, sequence numbers, ports and payloads are removed. They identify the lab's devices and sessions rather than describe an attack, so a model could score well by recognising the attacker's laptop. The remaining fields become 187 numbers (numeric fields, a "present" flag for fields that are often empty, and one-hot columns for short text fields), fitted on training frames only.
+**Dropped columns.** The dataset's CSVs have no 802.11 addresses, IP addresses or SSIDs to begin with. The identifiers they do have are removed: the MAC and IP addresses inside ARP, DHCP and DNS fields, frame numbers, raw times, sequence numbers, ports and payloads. (The drop list in config also names the 802.11 and IP address fields, so a capture exported with them is handled the same way.) They identify the lab's devices and sessions rather than describe an attack, so a model could score well by recognising the attacker's laptop. The remaining fields become 187 numbers (numeric fields, a "present" flag for fields that are often empty, and one-hot columns for short text fields), fitted on training frames only.
 
 **Models.** LightGBM (multiclass) and a residual MLP built from ZeroDrift's residual block (three blocks of 256, 256 and 128, about 0.4 M parameters). Both predict one of the 12 classes. For the attack-versus-normal numbers, a frame's score is 1 − P(normal), and the decision threshold is the one that gives 1% false alarms on the validation frames, as in the main project.
 
@@ -68,7 +68,7 @@ Share of each class named correctly (recall), test frames:
 
 **The flooding attacks are solved.** Deauthentication, disassociation, beacon flooding and SAE authentication floods are caught almost perfectly by both models: each sends many frames of one management type.
 
-**RogueAP sets a ceiling on detection.** A rogue access point's frames are ordinary beacons, data and control frames, in almost the same proportions as the real access point's. They differ only by which device sent them, and those addresses are the columns we drop. At the 1% threshold neither model flags more than about 4% of RogueAP frames. RogueAP holds 32% of all test attack frames, so no model here can catch much more than 68–69% of attack frames at 1% false alarms. The MLP's 0.692 is at that ceiling: it flags nearly every frame of the other attacks.
+**RogueAP sets a ceiling on detection.** A rogue access point's frames are ordinary beacons, data and control frames, in almost the same proportions as the real access point's. They differ only by which device sent them, and the dataset's CSVs leave out the 802.11 addresses (we would drop them anyway, for the reason above). At the 1% threshold neither model flags more than about 4% of RogueAP frames. RogueAP holds 32% of all test attack frames, so no model here can catch much more than 68–69% of attack frames at 1% false alarms. The MLP's 0.692 is at that ceiling: it flags nearly every frame of the other attacks.
 
 **LightGBM names classes better but flags fewer frames.** Tuning raised LightGBM's macro F1 to 0.829, the best of all runs. Its attack scores are less spread out than the MLP's: it names 99.6% of deauthentication frames correctly, but its score for most of them stays just under the 1% threshold, so only 15% are flagged. This is why its TPR at 1% false alarms (0.453) is lower than before tuning (0.676). The 8 settings tried gave validation TPRs between 0.56 and 0.68, so this number depends on the settings more than macro F1 does.
 
@@ -115,13 +115,19 @@ Signal strength and channel fields can identify the attacker's radio: they say h
 
 So even within captures of about 15 minutes, normal traffic changes enough for a model to notice. This is why LightGBM's validation loss rises after a few rounds, and why slower, broader trees (learning rate 0.03, at least 1,000 frames per leaf) worked best. It is the same lesson as the main project, on a second kind of data.
 
+## On the /logs page
+
+When the web demo (`python -m app.web.server`) finds `checkpoints/wifi/mlp.pt`, the `/logs` page scores every frame of an uploaded Wireshark CSV with the MLP, if the CSV has at least 90% of the 97 columns the model reads (`wifi.viewer.model_min_columns`). A frame over the saved threshold (1% false alarms on validation) gets the alert "Wi-Fi model: <attack>", unless a rule already marked it, and the "Wi-Fi attack model" card counts the flagged frames by attack. When the CSV has the dataset's `Label` column, the card also shows the share of attack and normal frames flagged.
+
+The Wi-Fi sample (`python scripts/make_sample_logs.py`) is 20,000 consecutive frames of the deauthentication capture, starting where the Deauth frames enter the test period, so the model never trained on its attack frames. The normal frames in that window come from normal traffic's training period, because each class is split in time on its own. On it the MLP flags all 14,376 Deauth frames and none of the 5,624 normal frames. The dataset's CSVs have no device addresses, so the page shows all frames in one lane.
+
 ## Limits
 
 - **One lab, four stations, about 15 minutes per scenario** (8.5 minutes for beacon flooding, 58 for the SAE flood). Every number here could change on another network. The test frames come from the same captures as the training frames, later in time, so this measures short-term drift only.
-- **Labels come from the scenario.** The authors labelled frames by the attack running in that capture. Frames that the attack tool sends but that look normal, such as the RogueAP frames, can only be separated with the device addresses we dropped.
+- **Labels come from the scenario.** The authors labelled frames by the attack running in that capture. Frames that the attack tool sends but that look normal, such as the RogueAP frames, can only be separated with the device addresses, which the CSVs do not include.
 - **Small classes.** Downgrade_Attempt_Failed (23 test frames), AggregationAttack (36) and DNS_Spoofing (87) have few test frames, so their recall moves a lot with a handful of frames.
 - **One seed, and LightGBM's TPR is unstable.** Across 8 reasonable settings its validation TPR at 1% false alarms ranged from 0.56 to 0.68, so differences of this size are not meaningful.
-- **Frame by frame.** Each frame is judged alone. Counting frames per device per second, as the log viewer's disconnect-burst card does, would catch floods more robustly, and knowing the list of legitimate access points would catch RogueAP and EvilTwin.
+- **Frame by frame.** Each frame is judged alone. Counting frames per device per second, as the log viewer's disconnect-burst card does when a capture has addresses, would catch floods more robustly, and knowing the list of legitimate access points would catch RogueAP and EvilTwin.
 
 ## How to rebuild these numbers
 

@@ -10,6 +10,7 @@
 /logs      upload network logs (Zeek TSV or JSON, or a Wireshark CSV of 802.11 frames) and explore devices,
            a timeline and events, with addresses hashed (app/web/logs.py). Files in a Zeek files.log whose SHA-256
            is in the test or challenge set get ZeroDrift's verdict (WebDetector.verdict).
+           Wi-Fi frames are scored by the trained Wi-Fi model when it exists (app/web/wifi_model.py).
 
 The design follows the team's Figma file (see docs in app/README.md). It reuses the model and data code of
 app/demo.py. Safety: it reads feature vectors and feature records only, never a program file, and it listens
@@ -370,7 +371,9 @@ def create_app(web: WebDetector):
         return safe(web.record, body.text)
 
     # ---- issue #15: the log viewer. Uploads live in memory only; files are deleted once read.
-    logs = app.state.logs = LogStore(web.cfg, REPO_ROOT, lookup=web.verdict)
+    from app.web.wifi_model import WifiScorer
+
+    logs = app.state.logs = LogStore(web.cfg, REPO_ROOT, lookup=web.verdict, scorer=WifiScorer.load(web.cfg, REPO_ROOT))
 
     def logs_call(fn, *args, **kwargs):
         try:

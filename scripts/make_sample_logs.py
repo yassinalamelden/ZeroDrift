@@ -11,8 +11,11 @@ zeek-constructed/  conn.log, dns.log and files.log in Zeek's TSV format, made up
                    website/public/data/explorer.json), so the page can show ZeroDrift's verdicts; their file names
                    are made up and the files themselves are never downloaded. The third hash is of a made-up name,
                    so it shows as unknown.
-wpa3-<capture>/    the first --rows frames of one real capture of the WPA3 Attacks Dataset (Halbouni, Ong and Leow,
-                   Mendeley Data, doi:10.17632/cxx5t5nw7z.3, CC BY 4.0), if it is in data/raw/wpa3/.
+wpa3-<capture>/    --rows consecutive frames of one real capture of the WPA3 Attacks Dataset (Halbouni, Ong and Leow,
+                   Mendeley Data, doi:10.17632/cxx5t5nw7z.3, CC BY 4.0), if it is in data/raw/wpa3/. The window starts
+                   at the attack's first frame in the Wi-Fi model's test period (data/wifi.py), so the model never
+                   trained on the attack frames it scores in the sample. The normal frames in the same window come
+                   from normal traffic's training period (each class is split in time separately).
 """
 import argparse
 import csv
@@ -104,7 +107,24 @@ def constructed(out: Path, seed: int, real: dict[str, str] | None = None) -> Non
     print(f"wrote {out} ({len(conn)} connections, {len(dns)} DNS lookups, {len(files)} files)")
 
 
-def wpa3_slice(raw: Path, out_root: Path, capture: str, rows: int) -> None:
+def test_window_start(src: Path, d: dict) -> tuple[int, str] | None:
+    """File row where the attack with the most test-period frames enters its test period, and that attack."""
+    import polars as pl
+
+    lazy = pl.scan_csv(src, infer_schema=False)
+    names = lazy.collect_schema().names()
+    label = next((c for c in d["label"] if c in names), None)
+    if label is None:
+        return None
+    df = lazy.select(label).with_row_index("r").collect()
+    pos = (pl.col("r").rank("ordinal").over(label) - 1) / pl.len().over(label)
+    start = d["split"][0] + d["split"][1] + d["gap"]  # where the test part of each class begins
+    test = (df.with_columns(pos.alias("pos")).filter((pl.col("pos") >= start) & ~pl.col(label).is_in(d["normal"]))
+              .group_by(label).agg(pl.len().alias("n"), pl.col("r").min().alias("first")).sort("n", descending=True))
+    return (int(test["first"][0]), test[label][0]) if test.height else None
+
+
+def wpa3_slice(raw: Path, out_root: Path, capture: str, rows: int, d: dict) -> None:
     found = sorted(p for p in raw.rglob("*.csv") if capture.lower() in p.name.lower()) if raw.is_dir() else []
     if not found:
         print(f"no WPA3 capture matching {capture!r} in {raw}; download the dataset there for the real Wi-Fi sample")
@@ -113,16 +133,24 @@ def wpa3_slice(raw: Path, out_root: Path, capture: str, rows: int) -> None:
     stem = src.stem.lower().replace(" ", "-")
     out = out_root / f"wpa3-{stem}"
     out.mkdir(parents=True, exist_ok=True)
+    found_start = test_window_start(src, d)
+    first, attack = found_start if found_start else (0, None)
+    n = 0
     with open(src, newline="", encoding="utf-8", errors="replace") as f, \
             open(out / f"{stem}.csv", "w", newline="", encoding="utf-8") as g:
         reader, writer = csv.reader(f), csv.writer(g)
-        n = 0
-        for n, row in enumerate(reader):
-            if n > rows:
+        writer.writerow(next(reader))
+        for i, row in enumerate(reader):
+            if i >= first + rows:
                 break
-            writer.writerow(row)
+            if i >= first:
+                writer.writerow(row)
+                n += 1
+    where = (f"starting at frame {first + 1:,}, where the {attack} frames enter the Wi-Fi model's test period: the model "
+             f"never trained on the attack frames here (the normal frames in this window are from normal traffic's "
+             f"training period)" if attack else "from the start of the capture")
     (out / "README.txt").write_text(
-        f"Real capture: the first {min(n, rows):,} frames of {src.name} from the WPA3 Attacks Dataset (Halbouni, Ong "
+        f"Real capture: {n:,} consecutive frames of {src.name}, {where}. From the WPA3 Attacks Dataset (Halbouni, Ong "
         "and Leow, Mendeley Data, doi:10.17632/cxx5t5nw7z.3, CC BY 4.0).\n", encoding="utf-8")
     print(f"wrote {out} from {src.name}")
 
@@ -139,7 +167,7 @@ def main() -> None:
         print("website/public/data/explorer.json not found or without a caught and a missed challenge file: "
               "the sample's file hashes are made up")
     constructed(out / "zeek-constructed", cfg.get("seed", 42), real)
-    wpa3_slice(REPO_ROOT / cfg["paths"].get("data_root", "data/raw") / "wpa3", out, args.capture, args.rows)
+    wpa3_slice(REPO_ROOT / cfg["paths"].get("data_root", "data/raw") / "wpa3", out, args.capture, args.rows, cfg["wifi"]["data"])
 
 
 if __name__ == "__main__":

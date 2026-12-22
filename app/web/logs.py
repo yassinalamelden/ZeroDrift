@@ -14,6 +14,10 @@ files.log is looked up in the EMBER2024 test and challenge sets. A file the mode
 event, so its device sorts to the top and its timeline slot is marked; /api/logs/{id}/files lists every file with
 its verdict, or "unknown" when the hash is not in those sets. Nothing is downloaded: only the hash is compared.
 
+Wi-Fi scores: when the server has the trained Wi-Fi model (app/web/wifi_model.py), a Wireshark CSV with the WPA3
+Attacks Dataset's columns is scored frame by frame. Frames over the model's threshold get the alert "Wi-Fi model:
+<attack>", and a card compares the flags with the dataset's labels when the file has them.
+
 Privacy: every MAC and IP address is replaced by a keyed hash (HMAC-SHA256 with a secret salt) as it is read,
 shown as dev-1a2b3c4d. Raw addresses are never stored or returned. The salt comes from the environment variable in
 wifi.viewer.salt_env when it is set (device names then stay the same across restarts); otherwise the server makes a
@@ -41,12 +45,15 @@ from typing import Callable
 
 import polars as pl
 
+EXTRA = {"score": pl.Float64, "predicted": pl.String, "label": pl.String}  # Wi-Fi model score, its attack, dataset label
 SCHEMA = {"ts": pl.Float64, "device": pl.String, "peer": pl.String, "protocol": pl.String, "event_type": pl.String,
           "detail": pl.String, "log": pl.String, "uid": pl.String, "sha256": pl.String, "bytes": pl.Int64,
           "alert": pl.String}
 HEAD_BYTES = 64 * 1024  # read this much to tell the format
 DISCONNECT = {"deauthentication", "disassociation"}
-FLAGGED_FILE = "flagged by ZeroDrift"  # the alert on a files.log event whose hash the model flags
+FLAGGED_FILE = "flagged by ZeroDrift"
+MODEL_ALERT = "Wi-Fi model: "         # + the predicted attack
+ALL_FRAMES = "all frames"             # the one "device" of a Wi-Fi CSV without address fields  # the alert on a files.log event whose hash the model flags
 MAX_FILES = 500                        # file rows returned by LogStore.files
 
 # 802.11 frame type/subtype (Wireshark's wlan.fc.type_subtype)
@@ -244,7 +251,7 @@ def pick(header: list[str], names: list[str]) -> str | None:
     return next((n for n in names if n in header), None)
 
 
-def read_wireshark_csv(path: Path, header: list[str], h: Hasher, v: dict) -> pl.DataFrame:
+def read_wireshark_csv(path: Path, header: list[str], h: Hasher, v: dict, scorer=None) -> tuple[pl.DataFrame, list[str]]:
     c = {k: pick(header, names) for k, names in v["csv"].items()}
     cols = [x for x in c.values() if x]
     df = pl.read_csv(path, columns=cols, infer_schema=False)
@@ -257,12 +264,38 @@ def read_wireshark_csv(path: Path, header: list[str], h: Hasher, v: dict) -> pl.
     details = [" · ".join(b for b in (e, f"{number(n, int)} B" if number(n, int) is not None else None,
                                       f"dataset label {text(lab)}" if text(lab) else None) if b)
                for e, n, lab in zip(events, sizes, labels)]
-    return pl.DataFrame({
-        "ts": ts, "device": [h(x) for x in get("source")], "peer": [h(x) for x in get("destination")],
+    df = pl.DataFrame({
+        "ts": ts, "device": [h(x) for x in get("source")] if c["source"] else [ALL_FRAMES] * df.height,
+        "peer": [h(x) for x in get("destination")],
         "protocol": ["802.11"] * df.height, "event_type": events, "detail": [h.scrub(d) for d in details],
         "log": ["wifi"] * df.height, "uid": [None] * df.height, "sha256": [None] * df.height,
         "bytes": [number(n, int) for n in sizes], "alert": [None] * df.height,
-    }, schema=SCHEMA)
+    }, schema=SCHEMA).with_columns(pl.Series("label", [text(x) for x in labels], pl.String))
+    df, warnings = score_frames(df, path, header, scorer, v)
+    if not c["source"]:
+        warnings.insert(0, f"{path.name} has no 802.11 address fields ({', '.join(v['csv']['source'])}), so its frames "
+                           f"cannot be told apart by device: they share one lane, '{ALL_FRAMES}', and disconnect bursts "
+                           "are counted over all frames. (The WPA3 Attacks Dataset's CSVs have no addresses.)")
+    return df, warnings
+
+
+def score_frames(df: pl.DataFrame, path: Path, header: list[str], scorer, v: dict) -> tuple[pl.DataFrame, list[str]]:
+    """Add the Wi-Fi model's score and predicted attack to every frame, if the CSV has the model's columns."""
+    if scorer is None:
+        return df, []
+    share = scorer.coverage(header)
+    if share < v["model_min_columns"]:
+        need = scorer.columns()
+        return df, [f"{path.name}: only {sum(c in header for c in need)} of the {len(need)} columns the Wi-Fi model reads "
+                    "are in this CSV, so its frames are not scored. Export all the fields of the WPA3 Attacks Dataset "
+                    "(see report/wifi.md)."]
+    cols = [c for c in scorer.columns() if c in header]
+    frames = pl.read_csv(path, columns=cols, infer_schema=False)  # text, as in training (data/wifi.py)
+    score, predicted = scorer.score(frames)
+    df = df.with_columns(pl.Series("score", score, pl.Float64), pl.Series("predicted", predicted, pl.String))
+    warn = [] if share == 1 else [f"{path.name}: {len(cols)} of {len(scorer.columns())} model columns found; the "
+                                  "missing ones are read as empty, so scores may be less reliable."]
+    return df, warn
 
 
 def mark_bursts(df: pl.DataFrame, window: float, threshold: int) -> pl.DataFrame:
@@ -296,17 +329,17 @@ def sniff(path: Path, name: str, v: dict) -> tuple[str, list[str] | None]:
         return "zeek-json", None
     header = next(csv.reader(io.StringIO(first.splitlines()[0])), [])
     header = [x.strip() for x in header]
-    if pick(header, v["csv"]["time"]) and pick(header, v["csv"]["source"]):
+    if pick(header, v["csv"]["time"]) and (pick(header, v["csv"]["source"]) or pick(header, v["csv"]["subtype"])):
         return "wireshark-csv", header
-    need = f"one of {v['csv']['time']} and one of {v['csv']['source']}"
+    need = f"one of {v['csv']['time']} and one of {v['csv']['source'] + v['csv']['subtype']}"
     raise LogError(f"{name}: unsupported format. Upload Zeek logs (TSV or JSON lines) or a Wireshark CSV with {need}.")
 
 
-def read_file(path: Path, name: str, h: Hasher, v: dict) -> tuple[str, pl.DataFrame, list[str]]:
+def read_file(path: Path, name: str, h: Hasher, v: dict, scorer=None) -> tuple[str, pl.DataFrame, list[str]]:
     fmt, header = sniff(path, name, v)
     warnings = []
     if fmt == "wireshark-csv":
-        df = read_wireshark_csv(path, header, h, v)
+        df, warnings = read_wireshark_csv(path, header, h, v, scorer)
     else:
         reader = read_zeek_tsv if fmt == "zeek-tsv" else read_zeek_json
         cols = {k: [] for k in SCHEMA}
@@ -323,6 +356,8 @@ def read_file(path: Path, name: str, h: Hasher, v: dict) -> tuple[str, pl.DataFr
             warnings.append(f"{name}: files.log has no sha256 values, so its files cannot be matched to ZeroDrift "
                             "verdicts. Zeek writes SHA-256 only when a script asks for it: add "
                             "`@load frameworks/files/hash-all-files` to local.zeek (check your Zeek version's docs).")
+    df = df.with_columns(pl.lit(None, t).alias(c) for c, t in EXTRA.items() if c not in df.columns)
+    df = df.select(*SCHEMA, *EXTRA)
     missing = df["ts"].null_count()
     if missing:
         warnings.append(f"{name}: {missing:,} events without a time were dropped")
@@ -348,8 +383,11 @@ class Upload:
 class LogStore:
     """Uploads held in memory under random ids, forgotten after the idle time-out, on DELETE, or when full."""
 
-    def __init__(self, cfg: dict, root: Path | None = None, lookup: Callable[[str], dict | None] | None = None):
+    def __init__(self, cfg: dict, root: Path | None = None, lookup: Callable[[str], dict | None] | None = None,
+                 scorer=None):
         self.v = cfg["wifi"]["viewer"]
+        self.normal = set(cfg["wifi"]["data"]["normal"])
+        self.scorer = scorer  # app.web.wifi_model.WifiScorer, or None
         self.root = root
         self.lookup = lookup  # SHA-256 -> ZeroDrift verdict, or None when the file is not in the dataset
         self.max_bytes = int(self.v["max_upload_mb"] * 1024 * 1024)
@@ -372,7 +410,7 @@ class LogStore:
             raise LogError("Choose at least one log file")
         frames, formats, warnings = [], [], []
         for name, path in files:
-            fmt, df, warn = read_file(path, name, h, self.v)
+            fmt, df, warn = read_file(path, name, h, self.v, self.scorer)
             frames.append(df)
             formats.append(fmt)
             warnings += warn
@@ -382,7 +420,12 @@ class LogStore:
         if flagged:
             events = events.with_columns(pl.when(pl.col("sha256").is_in(flagged)).then(pl.lit(FLAGGED_FILE))
                                          .otherwise(pl.col("alert")).alias("alert"))
-        events = mark_bursts(events, self.v["burst_window_s"], self.v["burst_threshold"]).with_row_index("id")
+        events = mark_bursts(events, self.v["burst_window_s"], self.v["burst_threshold"])
+        if self.scorer is not None:  # frames over the model's threshold, unless a rule already marked them
+            hit = (pl.col("score") > self.scorer.threshold) & pl.col("alert").is_null()
+            events = events.with_columns(pl.when(hit).then(pl.lit(MODEL_ALERT) + pl.col("predicted"))
+                                         .otherwise(pl.col("alert")).alias("alert"))
+        events = events.with_row_index("id")
         upload = Upload(events, sorted(set(formats)), [n for n, _ in files], warnings, self.now(), sample,
                         {"verdicts": verdicts})
         uid = secrets.token_urlsafe(12)
@@ -453,7 +496,8 @@ class LogStore:
                 "start": e["ts"].min(), "end": e["ts"].max(), "warnings": u.warnings, "sample": u.sample,
                 "logs": dict(e.group_by("log").agg(pl.len()).sort("log").iter_rows()),
                 "protocols": sorted(x for x in e["protocol"].unique().to_list() if x),
-                "event_types": sorted(x for x in e["event_type"].unique().to_list() if x)}
+                "event_types": sorted(x for x in e["event_type"].unique().to_list() if x),
+                "model_threshold": self.scorer.threshold if self.scorer is not None else None}
 
     def events(self, uid: str, device: str | None = None, protocol: str | None = None, event_type: str | None = None,
                log: str | None = None, uid_filter: str | None = None, alert: bool = False, q: str | None = None,
@@ -519,6 +563,37 @@ class LogStore:
             lanes.append({"device": name, "counts": counts, "alerts": alerts})
         return {"start": t0, "end": t1, "bucket_s": width, "lanes": lanes}
 
+    def model_card(self, e: pl.DataFrame, has_wifi: bool) -> dict:
+        card = {"key": "model", "title": "Wi-Fi attack model", "value": 0, "unit": "frames flagged", "applies": False,
+                "rows": []}
+        scored = e.filter(pl.col("score").is_not_null())
+        if not has_wifi:
+            return {**card, "note": "Needs a Wireshark CSV of 802.11 frames."}
+        if self.scorer is None:
+            return {**card, "note": "No Wi-Fi model on this server (train it: python -m train.train_wifi)."}
+        if scored.is_empty():
+            return {**card, "note": "This CSV does not have the model's columns; see the warning above."}
+        thr = self.scorer.threshold
+        flagged = scored.filter(pl.col("score") > thr)
+        kinds = flagged.group_by("predicted").agg(pl.len().alias("n")).sort(["n", "predicted"], descending=[True, False])
+        note = (f"Residual MLP trained on the WPA3 Attacks Dataset. A frame is flagged when 1 - P(normal) is over {thr:.3f}, "
+                f"the threshold for 1% false alarms on its validation frames. {flagged.height:,} of {scored.height:,} "
+                "frames flagged")
+        if kinds.height:
+            note += ": " + ", ".join(f"{k} {n:,}" for k, n in kinds.head(4).iter_rows())
+        note += "."
+        labelled = scored.filter(pl.col("label").is_not_null())
+        if labelled.height:
+            attack = labelled.filter(~pl.col("label").is_in(list(self.normal)))
+            normal = labelled.filter(pl.col("label").is_in(list(self.normal)))
+            rate = lambda d: f"{(d['score'] > thr).mean():.1%}" if d.height else "none in this file"  # noqa: E731
+            note += (f" Against this file's dataset labels: attack frames flagged {rate(attack)}, "
+                     f"normal frames flagged {rate(normal)}.")
+        note += " Trained on one lab network: on other networks its scores are untested."
+        rows = (flagged.filter(pl.col("device").is_not_null()).group_by("device").agg(pl.len().alias("count"))
+                .sort(["count", "device"], descending=[True, False]).head(5).to_dicts())
+        return {**card, "value": flagged.height, "applies": True, "rows": rows, "note": note}
+
     def summary(self, uid: str) -> dict:
         u = self.get(uid)
         e = u.events
@@ -564,11 +639,14 @@ class LogStore:
             {"key": "bursts", "title": "Disconnect bursts", "value": bursts.height, "unit": "bursts",
              "applies": bool(has("wifi")), "rows": bursts.head(5).select("device", "start", "count").to_dicts(),
              "note": (f"Deauthentication + disassociation frames from one device, {self.v['burst_threshold']} or more "
-                      f"in {w} s." if has("wifi") else "Needs 802.11 frames (a Wireshark CSV); Zeek logs have none.")},
+                      f"in {w} s" + (" (this CSV has no addresses, so all frames count as one)."
+                                     if (e.filter(pl.col("log") == "wifi")["device"] == ALL_FRAMES).all() else ".")
+                      if has("wifi") else "Needs 802.11 frames (a Wireshark CSV); Zeek logs have none.")},
             {"key": "files", "title": "File verdicts", "value": flagged_files.height, "unit": "flagged files",
              "applies": bool(file_rows.height) and self.lookup is not None and bool(hashed.height), "rows": top(flagged_files),
              "note": files_note},
         ]
+        cards.append(self.model_card(e, has("wifi")))
         dev = pl.concat([e.select(pl.col("device").alias("d"), "ts", "bytes", "alert", "protocol"),
                          e.select(pl.col("peer").alias("d"), "ts", pl.lit(None, pl.Int64).alias("bytes"),
                                   pl.lit(None, pl.String).alias("alert"), "protocol")]).filter(pl.col("d").is_not_null())
