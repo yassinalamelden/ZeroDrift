@@ -5,7 +5,7 @@
 (() => {
   const { el, $, api, toast, css } = ZD;
   const PAGE = 100;
-  const state = { id: null, info: null, filters: {}, offset: 0, total: 0, rows: [], selected: null, timeline: null, hover: null };
+  const state = { id: null, info: null, filters: {}, offset: 0, total: 0, rows: [], selected: null, timeline: null, hover: null, files: [] };
 
   // ---- formats
   const iso = (ts) => new Date(ts * 1000).toISOString().replace("T", " ");
@@ -14,6 +14,7 @@
   const span = (s) => (s >= 120 ? `${(s / 60).toFixed(1)} min` : s >= 1 ? `${s.toFixed(1)} s` : `${(s * 1000).toFixed(0)} ms`);
   const num = (n) => Number(n || 0).toLocaleString("en-US");
   const bytes = (b) => (b == null ? "–" : b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+  const pc = (p) => (p < 0.001 ? "<0.1%" : p > 0.999 ? ">99.9%" : `${(100 * p).toFixed(1)}%`);
   const FORMATS = { "zeek-tsv": "Zeek TSV", "zeek-json": "Zeek JSON", "wireshark-csv": "Wireshark CSV" };
 
   // ---- upload
@@ -46,7 +47,10 @@
       fillSelect($("#f-protocol"), "All protocols", info.protocols);
       fillSelect($("#f-type"), "All event types", info.event_types);
       $("#view").hidden = false;
-      const [summary, timeline] = await Promise.all([api(`/api/logs/${state.id}/summary`), api(`/api/logs/${state.id}/timeline`)]);
+      const [summary, timeline, files] = await Promise.all([api(`/api/logs/${state.id}/summary`), api(`/api/logs/${state.id}/timeline`),
+        info.logs.files ? api(`/api/logs/${state.id}/files`) : Promise.resolve(null)]);
+      state.files = files ? files.files : [];
+      renderFiles(files);
       renderCards(summary.cards);
       renderDevices(summary);
       state.timeline = timeline;
@@ -89,7 +93,11 @@
   }
 
   // ---- summary cards
-  function renderCards(cards) {
+  function renderCards(all) {
+    // cards that need another kind of log are listed in one line instead of taking a column each
+    const cards = all.filter((c) => c.applies), off = all.filter((c) => !c.applies);
+    $("#cards-off").textContent = off.length ? `Not in this upload: ${off.map((c) => `${c.title} (${c.note.charAt(0).toLowerCase()}${c.note.slice(1).replace(/\.$/, "")})`).join(" · ")}.` : "";
+    $("#cards-off").hidden = !off.length;
     $("#cards").replaceChildren(...cards.map((c) => {
       const flagged = c.key !== "talkers" && c.value > 0;
       const rows = (c.rows || []).map((r) => el("li", {},
@@ -170,6 +178,18 @@
         g.strokeRect(label + state.hover.bucket * cell + 0.5, y + 1.5, cell - 1, LANE - 4);
       }
     });
+    // files from files.log: a dot in their device's lane, red = flagged by ZeroDrift, white = not flagged, grey = unknown
+    const laneOf = new Map(t.lanes.map((l, i) => [l.device, i])), other = laneOf.get("other devices");
+    const n = t.lanes[0].counts.length, surface = css("--bg");
+    for (const f of state.files) {
+      const i = laneOf.has(f.device) ? laneOf.get(f.device) : other;
+      if (i === undefined || f.ts == null) continue;
+      const j = Math.min(n - 1, Math.max(0, Math.floor((f.ts - t.start) / t.bucket_s)));
+      const x = label + (j + 0.5) * cell, y = i * LANE + LANE / 2;
+      g.beginPath(); g.arc(x, y, 5, 0, 2 * Math.PI);
+      g.fillStyle = f.status === "flagged" ? danger : f.status === "not flagged" ? text : muted;
+      g.fill(); g.lineWidth = 2; g.strokeStyle = surface; g.stroke();
+    }
     g.fillStyle = muted;
     g.textBaseline = "alphabetic";
     const yAxis = t.lanes.length * LANE + 18;
@@ -257,7 +277,7 @@
       body.replaceChildren(el("tr", { class: "empty" }, el("td", { colspan: "6", text: "No events match these filters." })));
     } else {
       body.replaceChildren(...state.rows.map((r) => {
-        const tr = el("tr", { tabindex: "0", class: r.alert ? "flag" : undefined, "aria-selected": String(state.selected === r.id) },
+        const tr = el("tr", { tabindex: "0", class: r.alert ? "lg-alert" : undefined, "aria-selected": String(state.selected === r.id) },
           el("td", { class: "t", text: when(r.ts) }),
           el("td", { class: "n", text: r.device || "–" }),
           el("td", { class: "n c-peer", text: r.peer || "–" }),
@@ -277,6 +297,40 @@
     $("#next").disabled = b >= state.total;
   }
 
+  // ---- files: ZeroDrift's verdict for each file whose SHA-256 is in the EMBER2024 test or challenge set
+  const STATUS = { flagged: ["flagged", "missed"], "not flagged": ["not flagged", "correct"], unknown: ["unknown", "scored"], "no hash": ["no hash", "scored"] };
+  function knowing(v) {
+    if (!v) return "";
+    const truth = v.truth === 1 ? "malware" : "clean";
+    const what = { caught: "the model is right", missed: "the model missed it", "false alarm": "a false alarm", correct: "the model is right" }[v.outcome];
+    return `${v.split} file · week ${v.week}${v.family ? ` · ${v.family}` : ""} · truly ${truth}: ${what}`;
+  }
+  function renderFiles(res) {
+    const box = $("#files");
+    box.hidden = !res || !res.total;
+    if (box.hidden) return;
+    const c = res.counts;
+    $("#files-count").textContent = `${num(res.total)} files · ${num(c.flagged)} flagged · ${num(c["not flagged"])} not flagged · ${num(c.unknown)} unknown`
+      + (c["no hash"] ? ` · ${num(c["no hash"])} without SHA-256` : "");
+    $("#files-note").textContent = res.available
+      ? "Only the SHA-256 is compared with the EMBER2024 test and challenge sets; no file is downloaded. A hash that is not there is unknown: to score such a file, paste its EMBER2024 feature record in the Explorer."
+      : "This server has no model loaded, so files cannot be checked.";
+    $("#file-rows").replaceChildren(...res.files.map((f) => {
+      const v = f.verdict, [badge, cls] = STATUS[f.status];
+      const link = v ? el("a", { href: `/explorer?split=${encodeURIComponent(v.split)}&row=${encodeURIComponent(v.row)}`, text: "Open in Explorer" })
+        : f.status === "unknown" ? el("a", { href: "/explorer", text: "Paste its record" }) : "–";
+      const tr = el("tr", { class: f.status === "flagged" ? "lg-alert" : undefined },
+        el("td", { class: "t", text: when(f.ts) }),
+        el("td", { class: "n", text: f.device || "–" }),
+        el("td", { class: "d", text: f.detail || "" }),
+        el("td", {}, el("span", { class: `badge ${cls}`, text: badge }), v ? el("span", { class: "lg-p", text: ` P ${pc(v.probability)}` }) : null,
+          v && v.lgbm ? el("div", { class: "lg-p", text: `LightGBM: ${v.lgbm.flagged ? "flagged" : "not flagged"}` }) : null),
+        el("td", { class: "d", text: v ? knowing(v) : f.status === "unknown" ? "not in the test or challenge set" : "files.log has no SHA-256 for it" }),
+        el("td", {}, link));
+      return tr;
+    }));
+  }
+
   // ---- detail pane (Zui-style: the records that share the Zeek connection id)
   async function renderDetail(r) {
     $("#dt-empty").hidden = !!r;
@@ -285,6 +339,14 @@
     const fields = [["Time", whenFull(r.ts)], ["Device", r.device], ["Peer", r.peer], ["Log", r.log], ["Protocol", r.protocol],
       ["Event", r.event_type], ["Detail", r.detail], ["Bytes", r.bytes == null ? null : bytes(r.bytes)], ["Alert", r.alert],
       ["Zeek uid", r.uid], ["SHA-256", r.sha256]];
+    const file = r.log === "files" ? state.files.find((f) => f.id === r.id) : null;
+    if (file) {
+      const v = file.verdict;
+      fields.push(["ZeroDrift", v ? `${v.flagged ? "flagged" : "not flagged"} · P(malware) ${pc(v.probability)} · threshold ${pc(v.threshold)}`
+        : file.status === "unknown" ? "unknown: not in the EMBER2024 test or challenge set" : "no SHA-256, cannot be checked"]);
+      if (v && v.lgbm) fields.push(["LightGBM", `${v.lgbm.flagged ? "flagged" : "not flagged"} · P(malware) ${pc(v.lgbm.probability)}`]);
+      if (v) fields.push(["Dataset", knowing(v)]);
+    }
     $("#dt-fields").replaceChildren(...fields.filter(([, v]) => v != null && v !== "").flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: String(v) })]));
     if (!r.uid) return;
     try {

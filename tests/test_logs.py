@@ -107,6 +107,44 @@ def test_wireshark_csv_frames_and_disconnect_bursts(store, tmp_path):
     assert store.events(quiet["id"], alert=True)["total"] == 0
 
 
+def files_log(hashes: list[str | None]) -> str:
+    rows = [[200.0 + i, f"F{i}", f"Cf{i}", "192.0.2.10", 5000 + i, "198.51.100.20", 80, "HTTP", "application/x-dosexec",
+             f"f{i}.exe", 1000, sha or "-"] for i, sha in enumerate(hashes)]
+    return zeek("files", ["ts", "fuid", "uid", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p", "source", "mime_type",
+                          "filename", "seen_bytes", "sha256"], rows)
+
+
+def test_file_hashes_get_verdicts_and_flagged_files_become_alerts(monkeypatch, tmp_path):
+    monkeypatch.setenv("ZERODRIFT_LOG_SALT", SALT)
+    bad, good, unknown = "aa" * 32, "bb" * 32, "cc" * 32
+    known = {bad: {"flagged": True, "probability": 0.97}, good: {"flagged": False, "probability": 0.02}}
+    store = LogStore(load_config(seed=False), lookup=lambda sha: known.get(sha))
+    info = store.add(save(tmp_path, {"files.log": files_log([bad.upper(), good, unknown, None])}))
+    res = store.files(info["id"])
+    assert res["available"] and res["total"] == 4
+    assert res["counts"] == {"flagged": 1, "not flagged": 1, "unknown": 1, "no hash": 1}
+    status = {f["sha256"]: f["status"] for f in res["files"]}
+    assert status == {bad: "flagged", good: "not flagged", unknown: "unknown", None: "no hash"}  # hashes are lower-cased
+    assert next(f for f in res["files"] if f["sha256"] == bad)["verdict"]["probability"] == 0.97
+    # the flagged file is an alert: its device sorts first and its event shows under "alerts only"
+    alerts = store.events(info["id"], alert=True)["rows"]
+    assert [r["sha256"] for r in alerts] == [bad] and alerts[0]["alert"] == "flagged by ZeroDrift"
+    card = next(c for c in store.summary(info["id"])["cards"] if c["key"] == "files")
+    assert card["applies"] and card["value"] == 1 and "2 of 3 files" in card["note"]
+    # no model on the server: the files are listed, but nothing is looked up
+    plain = LogStore(load_config(seed=False))
+    info = plain.add(save(tmp_path, {"files.log": files_log([bad])}))
+    assert plain.files(info["id"])["counts"]["unknown"] == 1 and not plain.files(info["id"])["available"]
+    assert plain.events(info["id"], alert=True)["total"] == 0
+    assert not next(c for c in plain.summary(info["id"])["cards"] if c["key"] == "files")["applies"]
+
+
+def test_files_log_without_sha256_warns_how_to_turn_it_on(store, tmp_path):
+    info = store.add(save(tmp_path, {"files.log": files_log([None, None])}))
+    assert any("no sha256 values" in w and "hash-all-files" in w for w in info["warnings"])
+    assert store.files(info["id"])["counts"]["no hash"] == 2
+
+
 @pytest.mark.parametrize("name,body,message", [
     ("notes.csv", "a,b,c\n1,2,3\n", "unsupported format"),
     ("prog.exe", b"MZ\x90\x00\x03\x00\x00\x00", "binary file"),
@@ -181,13 +219,32 @@ def test_samples_are_listed_and_loaded_by_name_only(store, tmp_path):
     [sample] = store.samples()
     assert sample["name"] == "zeek-constructed" and sample["files"] == ["conn.log", "dns.log", "files.log"]
     assert "Constructed sample" in sample["note"]
+    assert "made-up names" in sample["note"]
     info = store.add_sample("zeek-constructed")
-    assert info["sample"] and info["logs"]["files"] == 2
+    assert info["sample"] and info["logs"]["files"] == 3
     cards = {c["key"]: c["value"] for c in store.summary(info["id"])["cards"]}
     assert cards["failed"] == 120 and cards["dns"] == 40
     for bad in ("../samples", "nope"):
         with pytest.raises(UnknownUpload):
             store.add_sample(bad)
+
+
+def test_the_sample_carries_one_caught_and_one_missed_real_hash(tmp_path):
+    from scripts.make_sample_logs import constructed, real_hashes
+
+    def f(split, row, outcome, family="fam"):
+        return {"split": split, "row": row, "outcome": outcome, "family": family, "sha256": f"{outcome}{split}{row}"}
+    files = {"test:1": f("test", 1, "caught"), "challenge:9": f("challenge", 9, "missed"),
+             "challenge:3": f("challenge", 3, "caught"), "challenge:2": f("challenge", 2, "caught", None),
+             "challenge:12": f("challenge", 12, "missed")}
+    (tmp_path / "explorer.json").write_text(json.dumps({"files": files}))
+    real = real_hashes(tmp_path / "explorer.json")
+    assert real == {"caught": "caughtchallenge3", "missed": "missedchallenge9"}  # challenge files with a family, lowest row
+    assert real_hashes(tmp_path / "missing.json") is None
+    constructed(tmp_path / "s", seed=0, real=real)
+    text = (tmp_path / "s" / "files.log").read_text()
+    assert "caughtchallenge3" in text and "missedchallenge9" in text
+    assert "real EMBER2024 challenge files" in (tmp_path / "s" / "README.txt").read_text()
 
 
 # ---- the HTTP API and the page
@@ -240,6 +297,26 @@ def test_api_limits_and_errors(client, monkeypatch):
     assert client.post("/api/logs", files=[]).status_code == 400
     assert client.get("/api/logs/nope/summary").status_code == 404
     assert client.post("/api/logs/samples/..%2F..%2Fconfigs").status_code == 404
+
+
+def test_api_files_match_the_explorer_verdicts(client):
+    web_meta = client.get("/api/samples", params={"kind": "any file"}).json()
+    known = web_meta[:2]
+    hashes = [f["sha256"] for f in known] + ["dd" * 32]
+    r = client.post("/api/logs", files=[("files", ("files.log", files_log(hashes)))])
+    assert r.status_code == 200, r.text
+    res = client.get(f"/api/logs/{r.json()['id']}/files").json()
+    assert res["available"] and res["counts"]["unknown"] == 1
+    for f in known:
+        row = next(x for x in res["files"] if x["sha256"] == f["sha256"].lower())
+        explorer = client.get(f"/api/file/{f['split']}/{f['row']}").json()
+        v = row["verdict"]
+        assert (v["split"], v["row"]) == (f["split"], f["row"])
+        assert v["flagged"] == explorer["flagged"] and v["outcome"] == explorer["outcome"]
+        assert v["probability"] == pytest.approx(explorer["probability"])
+        assert row["status"] == ("flagged" if explorer["flagged"] else "not flagged")
+    assert "192.0.2.10" not in client.get(f"/api/logs/{r.json()['id']}/files").text
+    assert client.get("/api/logs/nope/files").status_code == 404
 
 
 def test_logs_page_assets_and_links(client):
