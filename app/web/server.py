@@ -8,7 +8,8 @@
 /explorer  pick a real test or challenge file and see what ZeroDrift and LightGBM decided, its nearest
            training files, its place on the map, and what allowing more false alarms would change.
 /logs      upload network logs (Zeek TSV or JSON, or a Wireshark CSV of 802.11 frames) and explore devices,
-           a timeline and events, with addresses hashed (app/web/logs.py).
+           a timeline and events, with addresses hashed (app/web/logs.py). Files in a Zeek files.log whose SHA-256
+           is in the test or challenge set get ZeroDrift's verdict (WebDetector.verdict).
 
 The design follows the team's Figma file (see docs in app/README.md). It reuses the model and data code of
 app/demo.py. Safety: it reads feature vectors and feature records only, never a program file, and it listens
@@ -59,6 +60,32 @@ class WebDetector:
         self.lgbm = saved_scores(det.cfg, compare, {s: load_split(det.cfg, s).meta for s in ("val", "test", "challenge")})
         if self.lgbm is not None:
             self.lgbm_threshold = threshold_at_fpr(self.lgbm["val"][val.y == 0], cfg["eval"]["threshold_fpr"])
+        self._by_sha: dict[str, tuple[str, int]] | None = None
+
+    # ---- file verdicts by hash (issue #15 part 3) ----
+    def verdict(self, sha256: str) -> dict | None:
+        """ZeroDrift's verdict on a file of the test or challenge set, found by its SHA-256; None if it is not there."""
+        if self._by_sha is None:  # built on first use: one dict over the test and challenge metadata
+            index: dict[str, tuple[str, int]] = {}  # filled first, then published, so other threads never see half of it
+            for split in ("test", "challenge"):
+                if split in self.det.splits:
+                    for row, sha in enumerate(self.det.splits[split].meta["sha256"].to_list()):
+                        index.setdefault(str(sha).lower(), (split, row))
+            self._by_sha = index
+        found = self._by_sha.get((sha256 or "").strip().lower())
+        if found is None:
+            return None
+        split, row = found
+        meta = self.det.splits[split].meta.row(row, named=True)
+        logit = float(self.det.logits[split][row])
+        flagged, truth = logit > self.det.threshold, int(meta["label"])
+        out = {"split": split, "row": row, "family": meta["family"], "week": int(meta["week"]), "truth": truth,
+               "probability": sigmoid(logit), "threshold": sigmoid(self.det.threshold), "flagged": bool(flagged),
+               "outcome": ("caught" if flagged else "missed") if truth == 1 else ("false alarm" if flagged else "correct")}
+        if self.lgbm is not None:
+            score = float(self.lgbm[split][row])
+            out["lgbm"] = {"probability": score, "flagged": bool(score > self.lgbm_threshold)}
+        return out
 
     # ---- files ----
     def file(self, split: str, row: int) -> dict:
@@ -343,7 +370,7 @@ def create_app(web: WebDetector):
         return safe(web.record, body.text)
 
     # ---- issue #15: the log viewer. Uploads live in memory only; files are deleted once read.
-    logs = app.state.logs = LogStore(web.cfg, REPO_ROOT)
+    logs = app.state.logs = LogStore(web.cfg, REPO_ROOT, lookup=web.verdict)
 
     def logs_call(fn, *args, **kwargs):
         try:
@@ -400,6 +427,10 @@ def create_app(web: WebDetector):
     @app.get("/api/logs/{uid}/timeline")
     def logs_timeline(uid: str, buckets: int | None = None):
         return logs_call(logs.timeline, uid, buckets)
+
+    @app.get("/api/logs/{uid}/files")
+    def logs_files(uid: str):
+        return logs_call(logs.files, uid)
 
     @app.get("/api/logs/{uid}/summary")
     def logs_summary(uid: str):

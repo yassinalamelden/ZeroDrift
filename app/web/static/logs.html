@@ -63,6 +63,7 @@
 
   <div id="view" hidden>
     <div class="lg-cards" id="cards"></div>
+    <p class="muted lg-off" id="cards-off" hidden></p>
 
     <div class="lg-grid">
       <section class="card lg-devices" aria-labelledby="dev-title">
@@ -70,7 +71,7 @@
         <ul class="lg-dev-list" id="devices" aria-label="Devices, most alerts first"></ul>
       </section>
       <section class="card lg-timeline" aria-labelledby="tl-title">
-        <div class="card-head"><h2 class="label" id="tl-title">Timeline · events per device</h2><span class="lg-legend"><i class="sw ev" aria-hidden="true"></i>more events = brighter <i class="sw al" aria-hidden="true"></i>alert in this slot</span></div>
+        <div class="card-head"><h2 class="label" id="tl-title">Timeline · events per device</h2><span class="lg-legend"><i class="sw ev" aria-hidden="true"></i>more events = brighter <i class="sw al" aria-hidden="true"></i>alert in this slot <i class="sw fl" aria-hidden="true"></i>file (red = flagged)</span></div>
         <div class="lg-canvas-box inner" id="tl-box">
           <canvas id="timeline" role="img" aria-label="Events per device over time. The events table below lists the same events as text."></canvas>
           <div class="tip" id="tl-tip" hidden></div>
@@ -78,6 +79,17 @@
         <p class="foot">Select a slot to show only that device and time in the table. The busiest devices and devices with alerts get their own lane; the rest share one.</p>
       </section>
     </div>
+
+    <section class="card lg-files" id="files" aria-labelledby="files-title" hidden>
+      <div class="card-head"><h2 class="label" id="files-title">Files · ZeroDrift verdicts</h2><span class="muted lg-small" id="files-count"></span></div>
+      <div class="lg-table-box">
+        <table class="lg-table">
+          <thead><tr><th scope="col">Time</th><th scope="col">Device</th><th scope="col">File</th><th scope="col">ZeroDrift</th><th scope="col">In the dataset</th><th scope="col">More</th></tr></thead>
+          <tbody id="file-rows"></tbody>
+        </table>
+      </div>
+      <p class="foot" id="files-note"></p>
+    </section>
 
     <div class="lg-grid lg-bottom">
       <section class="card lg-events" aria-labelledby="ev-title">

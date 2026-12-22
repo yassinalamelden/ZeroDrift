@@ -5,14 +5,19 @@
 
 zeek-constructed/  conn.log, dns.log and files.log in Zeek's TSV format, made up here to show the viewer's
                    features: a port scan (failed connections), lookups of random-looking names (DNS failures),
-                   ordinary web traffic and two downloads. It is NOT real traffic: addresses come from the ranges
-                   reserved for documentation (RFC 5737), and the file hashes are hashes of made-up names.
+                   ordinary web traffic and three downloads. It is NOT real traffic: addresses come from the ranges
+                   reserved for documentation (RFC 5737). Two downloads carry the SHA-256 of real EMBER2024
+                   challenge files, one the model catches and one it misses (picked from the committed
+                   website/public/data/explorer.json), so the page can show ZeroDrift's verdicts; their file names
+                   are made up and the files themselves are never downloaded. The third hash is of a made-up name,
+                   so it shows as unknown.
 wpa3-<capture>/    the first --rows frames of one real capture of the WPA3 Attacks Dataset (Halbouni, Ong and Leow,
                    Mendeley Data, doi:10.17632/cxx5t5nw7z.3, CC BY 4.0), if it is in data/raw/wpa3/.
 """
 import argparse
 import csv
 import hashlib
+import json
 import random
 import sys
 from pathlib import Path
@@ -29,8 +34,24 @@ FIELDS = {
     "files": ["ts", "fuid", "uid", "id.orig_h", "id.orig_p", "id.resp_h", "id.resp_p", "source", "mime_type",
               "filename", "seen_bytes", "md5", "sha1", "sha256"],
 }
-NOTE = ("Constructed sample, not real traffic. Addresses are from the documentation ranges (RFC 5737) and file "
-        "hashes are hashes of made-up names. It shows the viewer's cards: a port scan, failed DNS lookups and downloads.")
+NOTE = ("Constructed sample, not real traffic. Addresses are from the documentation ranges (RFC 5737). It shows the "
+        "viewer's cards: a port scan, failed DNS lookups and downloads. {files}")
+REAL_NOTE = ("Two downloads carry the SHA-256 of real EMBER2024 challenge files (one ZeroDrift catches, one it misses); "
+             "their names are made up and the files are not included. The third hash is of a made-up name: unknown.")
+FAKE_NOTE = "The file hashes are hashes of made-up names, so they show as unknown."
+
+
+def real_hashes(path: Path) -> dict[str, str] | None:
+    """One caught and one missed challenge file from the website's explorer.json: {"caught": sha256, "missed": sha256}."""
+    if not path.exists():
+        return None
+    files = json.loads(path.read_text(encoding="utf-8"))["files"]
+    out = {}
+    for key in sorted(files, key=lambda k: (k.split(":")[0], int(k.split(":")[1]))):
+        f = files[key]
+        if f["split"] == "challenge" and f["outcome"] in ("caught", "missed") and f["family"]:
+            out.setdefault(f["outcome"], f["sha256"])
+    return out if len(out) == 2 else None
 
 
 def write_zeek(path: Path, log: str, rows: list[list]) -> None:
@@ -40,7 +61,7 @@ def write_zeek(path: Path, log: str, rows: list[list]) -> None:
     path.write_text("\n".join(lines + ["#close\t2026-12-01-10-20-00"]) + "\n", encoding="utf-8")
 
 
-def constructed(out: Path, seed: int) -> None:
+def constructed(out: Path, seed: int, real: dict[str, str] | None = None) -> None:
     rng = random.Random(seed)
     t0 = 1764583200.0  # 2025-12-01 10:00 UTC
     hosts = [f"192.0.2.{i}" for i in (10, 11, 12, 13, 14)]
@@ -63,20 +84,23 @@ def constructed(out: Path, seed: int) -> None:
         t = t0 + 300 + i * 9
         name = "".join(rng.choice("bcdfghjklmnpqrstvwxz0123456789") for _ in range(14)) + ".example"
         dns.append([t, uid(), hosts[3], rng.randint(40000, 60000), resolver, 53, "udp", name, "A", "NXDOMAIN", None])
-    for name, mime, size, h in (("setup_tool.exe", "application/x-dosexec", 482304, hosts[1]),
-                                ("report.pdf", "application/pdf", 91234, hosts[2])):
+    downloads = [("setup_tool.exe", "application/x-dosexec", 482304, hosts[1], (real or {}).get("caught")),
+                 ("update_helper.exe", "application/x-dosexec", 215040, hosts[4], (real or {}).get("missed")),
+                 ("report.pdf", "application/pdf", 91234, hosts[2], None)]
+    for name, mime, size, h, sha in downloads:
         t = t0 + rng.uniform(100, 1100)
         u = uid()
         s = rng.choice(servers)
         conn.append([t, u, h, rng.randint(40000, 60000), s, 80, "tcp", "http", 2.4, 512, size + 600, "SF"])
         digest = lambda algo: hashlib.new(algo, f"constructed sample {name}".encode()).hexdigest()  # noqa: E731
-        files.append([t + 0.3, "F" + u[1:], u, h, 51000, s, 80, "HTTP", mime, name, size, digest("md5"),
-                      digest("sha1"), digest("sha256")])
+        # a real file's MD5 and SHA-1 are not in the dataset's metadata, so they are left unset
+        md5, sha1, sha256 = (None, None, sha) if sha else (digest("md5"), digest("sha1"), digest("sha256"))
+        files.append([t + 0.3, "F" + u[1:], u, h, 51000, s, 80, "HTTP", mime, name, size, md5, sha1, sha256])
     out.mkdir(parents=True, exist_ok=True)
     for log, rows in (("conn", conn), ("dns", dns), ("files", files)):
         rows.sort(key=lambda r: r[0])
         write_zeek(out / f"{log}.log", log, [[f"{r[0]:.6f}", *r[1:]] for r in rows])
-    (out / "README.txt").write_text(NOTE + "\n", encoding="utf-8")
+    (out / "README.txt").write_text(NOTE.format(files=REAL_NOTE if real else FAKE_NOTE) + "\n", encoding="utf-8")
     print(f"wrote {out} ({len(conn)} connections, {len(dns)} DNS lookups, {len(files)} files)")
 
 
@@ -110,7 +134,11 @@ def main() -> None:
     args = parser.parse_args()
     cfg = load_config()
     out = REPO_ROOT / cfg["wifi"]["viewer"]["sample_dir"]
-    constructed(out / "zeek-constructed", cfg.get("seed", 42))
+    real = real_hashes(REPO_ROOT / "website" / "public" / "data" / "explorer.json")
+    if real is None:
+        print("website/public/data/explorer.json not found or without a caught and a missed challenge file: "
+              "the sample's file hashes are made up")
+    constructed(out / "zeek-constructed", cfg.get("seed", 42), real)
     wpa3_slice(REPO_ROOT / cfg["paths"].get("data_root", "data/raw") / "wpa3", out, args.capture, args.rows)
 
 

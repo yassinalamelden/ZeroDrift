@@ -9,6 +9,11 @@ Formats (one upload can mix them, e.g. conn.log + dns.log + files.log):
   Wireshark CSV one 802.11 frame per row with Wireshark field names (the WPA3 Attacks Dataset's format);
                 the column names are in config (wifi.viewer.csv)
 
+Part 3 (file verdicts): when the server gives the store a lookup (WebDetector.verdict), every SHA-256 in a
+files.log is looked up in the EMBER2024 test and challenge sets. A file the model flags becomes an alert on its
+event, so its device sorts to the top and its timeline slot is marked; /api/logs/{id}/files lists every file with
+its verdict, or "unknown" when the hash is not in those sets. Nothing is downloaded: only the hash is compared.
+
 Privacy: every MAC and IP address is replaced by a keyed hash (HMAC-SHA256 with a secret salt) as it is read,
 shown as dev-1a2b3c4d. Raw addresses are never stored or returned. The salt comes from the environment variable in
 wifi.viewer.salt_env when it is set (device names then stay the same across restarts); otherwise the server makes a
@@ -32,6 +37,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 import polars as pl
 
@@ -40,6 +46,8 @@ SCHEMA = {"ts": pl.Float64, "device": pl.String, "peer": pl.String, "protocol": 
           "alert": pl.String}
 HEAD_BYTES = 64 * 1024  # read this much to tell the format
 DISCONNECT = {"deauthentication", "disassociation"}
+FLAGGED_FILE = "flagged by ZeroDrift"  # the alert on a files.log event whose hash the model flags
+MAX_FILES = 500                        # file rows returned by LogStore.files
 
 # 802.11 frame type/subtype (Wireshark's wlan.fc.type_subtype)
 SUBTYPES = {0x00: "association request", 0x01: "association response", 0x02: "reassociation request",
@@ -340,9 +348,10 @@ class Upload:
 class LogStore:
     """Uploads held in memory under random ids, forgotten after the idle time-out, on DELETE, or when full."""
 
-    def __init__(self, cfg: dict, root: Path | None = None):
+    def __init__(self, cfg: dict, root: Path | None = None, lookup: Callable[[str], dict | None] | None = None):
         self.v = cfg["wifi"]["viewer"]
         self.root = root
+        self.lookup = lookup  # SHA-256 -> ZeroDrift verdict, or None when the file is not in the dataset
         self.max_bytes = int(self.v["max_upload_mb"] * 1024 * 1024)
         self.items: dict[str, Upload] = {}
         self.lock = threading.Lock()
@@ -368,8 +377,14 @@ class LogStore:
             formats.append(fmt)
             warnings += warn
         events = pl.concat(frames).sort("ts", maintain_order=True)
+        verdicts = self.verdicts(events)
+        flagged = [sha for sha, v in verdicts.items() if v and v["flagged"]]
+        if flagged:
+            events = events.with_columns(pl.when(pl.col("sha256").is_in(flagged)).then(pl.lit(FLAGGED_FILE))
+                                         .otherwise(pl.col("alert")).alias("alert"))
         events = mark_bursts(events, self.v["burst_window_s"], self.v["burst_threshold"]).with_row_index("id")
-        upload = Upload(events, sorted(set(formats)), [n for n, _ in files], warnings, self.now(), sample)
+        upload = Upload(events, sorted(set(formats)), [n for n, _ in files], warnings, self.now(), sample,
+                        {"verdicts": verdicts})
         uid = secrets.token_urlsafe(12)
         with self.lock:
             self.purge()
@@ -377,6 +392,13 @@ class LogStore:
                 del self.items[min(self.items, key=lambda k: self.items[k].used)]
             self.items[uid] = upload
         return {"id": uid, **self.overview(upload)}
+
+    def verdicts(self, events: pl.DataFrame) -> dict[str, dict | None]:
+        """Each distinct SHA-256 of the upload's files.log, with the model's verdict (None = not in the dataset)."""
+        if self.lookup is None:
+            return {}
+        hashes = events.filter(pl.col("sha256").is_not_null())["sha256"].unique().sort().to_list()
+        return {sha: self.lookup(sha) for sha in hashes}
 
     def purge(self) -> None:
         limit = self.now() - 60 * self.v["ttl_minutes"]
@@ -459,6 +481,20 @@ class LogStore:
             e = e.filter(pl.all_horizontal(conds))
         return {"total": e.height, "offset": offset, "limit": limit, "rows": e.slice(offset, limit).to_dicts()}
 
+    def files(self, uid: str) -> dict:
+        """Every file of the upload's files.log, with ZeroDrift's verdict when its hash is in the dataset."""
+        u = self.get(uid)
+        rows = u.events.filter(pl.col("log") == "files").select("id", "ts", "device", "peer", "uid", "detail", "sha256")
+        verdicts = u.meta.get("verdicts", {})
+        out, counts = [], {"flagged": 0, "not flagged": 0, "unknown": 0, "no hash": 0}
+        for r in rows.iter_rows(named=True):
+            v = verdicts.get(r["sha256"]) if r["sha256"] else None
+            status = "no hash" if not r["sha256"] else "unknown" if v is None else "flagged" if v["flagged"] else "not flagged"
+            counts[status] += 1
+            if len(out) < MAX_FILES:
+                out.append({**r, "status": status, "verdict": v})
+        return {"available": self.lookup is not None, "total": rows.height, "counts": counts, "files": out}
+
     def timeline(self, uid: str, buckets: int | None = None) -> dict:
         n = buckets or self.v["timeline_buckets"]
         if not 4 <= n <= 400:
@@ -498,6 +534,19 @@ class LogStore:
         failed = e.filter(pl.col("alert") == "failed connection")
         dns = e.filter(pl.col("alert") == "DNS failure")
         burst_rows = e.filter(pl.col("alert") == "disconnect burst")
+        file_rows = e.filter(pl.col("log") == "files")
+        flagged_files = e.filter(pl.col("alert") == FLAGGED_FILE)
+        hashed = file_rows.filter(pl.col("sha256").is_not_null())
+        known = sum(1 for sha in hashed["sha256"].to_list() if u.meta.get("verdicts", {}).get(sha) is not None)
+        if not file_rows.height:
+            files_note = "Needs a Zeek files.log with SHA-256 hashes."
+        elif self.lookup is None:
+            files_note = "This server has no model loaded, so files cannot be checked."
+        elif not hashed.height:
+            files_note = "The files.log has no SHA-256 values; see the warning above."
+        else:
+            files_note = (f"{known:,} of {hashed.height:,} files are in the EMBER2024 test or challenge set and have a "
+                          "verdict; the others are unknown. Only the hash is compared, no file is downloaded.")
         w = self.v["burst_window_s"]
         bursts = (burst_rows.group_by("device", (pl.col("ts") / w).floor().alias("w"))
                   .agg(pl.col("ts").min().alias("start"), pl.len().alias("count"))
@@ -516,6 +565,9 @@ class LogStore:
              "applies": bool(has("wifi")), "rows": bursts.head(5).select("device", "start", "count").to_dicts(),
              "note": (f"Deauthentication + disassociation frames from one device, {self.v['burst_threshold']} or more "
                       f"in {w} s." if has("wifi") else "Needs 802.11 frames (a Wireshark CSV); Zeek logs have none.")},
+            {"key": "files", "title": "File verdicts", "value": flagged_files.height, "unit": "flagged files",
+             "applies": bool(file_rows.height) and self.lookup is not None and bool(hashed.height), "rows": top(flagged_files),
+             "note": files_note},
         ]
         dev = pl.concat([e.select(pl.col("device").alias("d"), "ts", "bytes", "alert", "protocol"),
                          e.select(pl.col("peer").alias("d"), "ts", pl.lit(None, pl.Int64).alias("bytes"),
