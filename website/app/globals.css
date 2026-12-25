@@ -1,4 +1,4 @@
-/* ZeroDrift final website. Tokens and components follow docs/WEBSITE_SPEC.md and the Figma file.
+/* ZeroDrift final website. Colours and the logo follow docs/BRAND.md; components follow docs/WEBSITE_SPEC.md.
    Tailwind v4 supplies the theme tokens below as utilities (bg-panel, text-muted, border-line, ...); its preflight reset
    is left out because the component styles carry their own base rules. */
 @layer theme, base, components, utilities;
@@ -25,13 +25,13 @@
 /* ZeroDrift website. Tokens follow the team's Figma file ("Tokens" collection) and docs/WEBSITE_SPEC.md. */
 
 :root {
-  --bg: #0b191b; --bg-deep: #061217; --panel: #112529; --panel-2: #16302b; --line: #16302b; --line-2: #24433d;
-  --accent: #5eff88; --accent-pale: #c8ffd9; --accent-dim: #173b2b; --on-accent: #04140c; --accent-fill: #5eff88; --accent-fill-hover: #7dff9f;
-  --text: #ffffff; --text-2: #e6f2ef; --muted: #8aa6a0; --danger: #ff5c5c; --lgbm: #f2a65a; --amber-bg: #3a2a16;
-  --grey-bar: #7e9a94; --series-zd: #5eff88;
-  --glass: rgba(11, 25, 27, .88); --glass-solid: rgba(11, 25, 27, .94); --glass-panel: rgba(17, 37, 41, .82); --tag-bg: rgba(17, 37, 41, .6);
-  --inset: rgba(6, 18, 23, .4); --btn-bg: rgba(6, 18, 23, .55); --row-hover: rgba(22, 48, 43, .45); --shadow: rgba(0, 0, 0, .35);
-  --card-hover: rgba(94, 255, 136, .4); --badge-red: #1f1a1c; --badge-green: #0f2119; --flag-red: rgba(255, 92, 92, .14); --flag-amber: rgba(242, 166, 90, .14);
+  --bg: #0b111c; --bg-deep: #070b12; --panel: #111a29; --panel-2: #172235; --line: #1e2b42; --line-2: #2b3c5a;
+  --accent: #2ef2c4; --accent-pale: #9af8e1; --accent-dim: #103335; --on-accent: #04140f; --accent-fill: #2ef2c4; --accent-fill-hover: #5cf6d2; --violet: #a99cff;
+  --text: #f4f7fb; --text-2: #d5ddea; --muted: #8796ae; --danger: #ff6b78; --lgbm: #cf8526; --amber-bg: #33260f;
+  --grey-bar: #6b7a94; --series-zd: #14b08c;
+  --glass: rgba(11, 17, 28, .88); --glass-solid: rgba(11, 17, 28, .94); --glass-panel: rgba(17, 26, 41, .82); --tag-bg: rgba(17, 26, 41, .6);
+  --inset: rgba(7, 11, 18, .4); --btn-bg: rgba(7, 11, 18, .55); --row-hover: rgba(23, 34, 53, .45); --shadow: rgba(0, 0, 0, .35);
+  --card-hover: rgba(46, 242, 196, .4); --badge-red: #241a22; --badge-green: #0e2422; --flag-red: rgba(255, 107, 120, .14); --flag-amber: rgba(255, 181, 71, .14);
   color-scheme: dark;
   --sans: var(--font-grotesk), "Space Grotesk", system-ui, sans-serif; --mono: var(--font-jetbrains), "JetBrains Mono", ui-monospace, monospace;
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
@@ -41,23 +41,23 @@
 /* Light theme: same layout and accents, on paper. Text colours keep at least 4.5:1 contrast on the page and on cards.
    The hero keeps the dark tokens: it is a night photo, and the console and flags are designed for it. */
 [data-theme="light"] {
-  --bg: #f4f7f5; --bg-deep: #e9efec; --panel: #ffffff; --panel-2: #e6eeea; --line: #dbe5e1; --line-2: #c2d1cb;
-  --accent: #0a7d38; --accent-pale: #075c29; --accent-dim: #e3f6ea; --on-accent: #04140c; --accent-fill: #5eff88; --accent-fill-hover: #43f074;
-  --text: #0b191b; --text-2: #1d3430; --muted: #536b66; --danger: #c62828; --lgbm: #a85a00; --amber-bg: #fff1df;
-  --grey-bar: #8fa49f; --series-zd: #0a7d38;
-  --glass: rgba(244, 247, 245, .9); --glass-solid: rgba(244, 247, 245, .96); --glass-panel: rgba(255, 255, 255, .88); --tag-bg: rgba(255, 255, 255, .7);
-  --inset: rgba(11, 25, 27, .04); --btn-bg: #ffffff; --row-hover: rgba(11, 25, 27, .045); --shadow: rgba(11, 25, 27, .12);
-  --card-hover: rgba(10, 125, 56, .45); --badge-red: #fdecec; --badge-green: #e3f6ea; --flag-red: rgba(255, 92, 92, .14); --flag-amber: rgba(242, 166, 90, .14);
+  --bg: #f6f8fb; --bg-deep: #edf1f7; --panel: #ffffff; --panel-2: #eef2f8; --line: #dde3ee; --line-2: #c5cfdf;
+  --accent: #00785f; --accent-pale: #005c49; --accent-dim: #e0f5ef; --on-accent: #ffffff; --accent-fill: #00785f; --accent-fill-hover: #00664f; --violet: #5b47e0;
+  --text: #0b111c; --text-2: #1f2a3d; --muted: #56627a; --danger: #c8243a; --lgbm: #9a5600; --amber-bg: #fff1df;
+  --grey-bar: #94a0b5; --series-zd: #00876b;
+  --glass: rgba(246, 248, 251, .9); --glass-solid: rgba(246, 248, 251, .96); --glass-panel: rgba(255, 255, 255, .88); --tag-bg: rgba(255, 255, 255, .7);
+  --inset: rgba(11, 17, 28, .04); --btn-bg: #ffffff; --row-hover: rgba(11, 17, 28, .045); --shadow: rgba(11, 17, 28, .12);
+  --card-hover: rgba(0, 120, 95, .45); --badge-red: #fdecee; --badge-green: #e0f5ef; --flag-red: rgba(200, 36, 58, .12); --flag-amber: rgba(154, 86, 0, .12);
   color-scheme: light;
 }
 [data-theme="light"] .hero {
-  --bg: #0b191b; --bg-deep: #061217; --panel: #112529; --panel-2: #16302b; --line: #16302b; --line-2: #24433d;
-  --accent: #5eff88; --accent-pale: #c8ffd9; --accent-dim: #173b2b; --on-accent: #04140c; --accent-fill: #5eff88; --accent-fill-hover: #7dff9f;
-  --text: #ffffff; --text-2: #e6f2ef; --muted: #8aa6a0; --danger: #ff5c5c; --lgbm: #f2a65a; --amber-bg: #3a2a16;
-  --grey-bar: #7e9a94; --series-zd: #5eff88;
-  --glass: rgba(11, 25, 27, .88); --glass-solid: rgba(11, 25, 27, .94); --glass-panel: rgba(17, 37, 41, .82); --tag-bg: rgba(17, 37, 41, .6);
-  --inset: rgba(6, 18, 23, .4); --btn-bg: rgba(6, 18, 23, .55); --row-hover: rgba(22, 48, 43, .45); --shadow: rgba(0, 0, 0, .35);
-  --card-hover: rgba(94, 255, 136, .4); --badge-red: #1f1a1c; --badge-green: #0f2119; --flag-red: rgba(255, 92, 92, .14); --flag-amber: rgba(242, 166, 90, .14);
+  --bg: #0b111c; --bg-deep: #070b12; --panel: #111a29; --panel-2: #172235; --line: #1e2b42; --line-2: #2b3c5a;
+  --accent: #2ef2c4; --accent-pale: #9af8e1; --accent-dim: #103335; --on-accent: #04140f; --accent-fill: #2ef2c4; --accent-fill-hover: #5cf6d2; --violet: #a99cff;
+  --text: #f4f7fb; --text-2: #d5ddea; --muted: #8796ae; --danger: #ff6b78; --lgbm: #cf8526; --amber-bg: #33260f;
+  --grey-bar: #6b7a94; --series-zd: #14b08c;
+  --glass: rgba(11, 17, 28, .88); --glass-solid: rgba(11, 17, 28, .94); --glass-panel: rgba(17, 26, 41, .82); --tag-bg: rgba(17, 26, 41, .6);
+  --inset: rgba(7, 11, 18, .4); --btn-bg: rgba(7, 11, 18, .55); --row-hover: rgba(23, 34, 53, .45); --shadow: rgba(0, 0, 0, .35);
+  --card-hover: rgba(46, 242, 196, .4); --badge-red: #241a22; --badge-green: #0e2422; --flag-red: rgba(255, 107, 120, .14); --flag-amber: rgba(255, 181, 71, .14);
   color-scheme: dark;
   color: var(--text-2);
 }
@@ -139,7 +139,10 @@ a:hover { color: var(--accent-pale); }
   border-radius: 999px; background: var(--glass-panel); border: 1px solid var(--line-2); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 10px 40px var(--shadow); }
 .brand { display: inline-flex; align-items: center; gap: 10px; font: 500 15px var(--sans); color: var(--text); text-decoration: none; margin-right: 14px; }
-.brand i { width: 16px; height: 16px; border-radius: 4px; background: var(--accent-fill); box-shadow: inset 0 0 0 1px rgba(4, 20, 12, .15); }
+/* The ZeroDrift mark (docs/BRAND.md): two time windows with the drift between them. */
+.brand i { width: 26px; height: 26px; flex: none; background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'><g stroke-width='7' stroke-linecap='round' stroke-linejoin='round'><path d='M10 17H40L27 29M39 29L19.5 47H54' stroke='%232EF2C4'/><path d='M27 29H39' stroke='%23A99CFF'/></g></svg>") center / contain no-repeat; }
+[data-theme="light"] .brand i { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'><g stroke-width='7' stroke-linecap='round' stroke-linejoin='round'><path d='M10 17H40L27 29M39 29L19.5 47H54' stroke='%2300785F'/><path d='M27 29H39' stroke='%235B47E0'/></g></svg>"); }
+[data-theme="light"] .hero .brand i { background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'><g stroke-width='7' stroke-linecap='round' stroke-linejoin='round'><path d='M10 17H40L27 29M39 29L19.5 47H54' stroke='%232EF2C4'/><path d='M27 29H39' stroke='%23A99CFF'/></g></svg>"); }
 .pill a.link { padding: 10px 12px; min-height: 44px; display: inline-flex; align-items: center; color: var(--muted); text-decoration: none; font-size: 14px;
   border-radius: 999px; transition: color .3s var(--ease); }
 .pill a.link:hover, .pill a.link.active { color: var(--text); }
@@ -165,7 +168,7 @@ a:hover { color: var(--accent-pale); }
 .hero .fade-bottom { position: absolute; inset: auto 0 0 0; height: 140px; background: linear-gradient(rgba(11, 25, 27, 0), var(--bg)); }
 .hero .pixels { position: absolute; left: 0; right: 0; top: 55%; height: 96px; width: 100%; mix-blend-mode: screen; pointer-events: none; }
 .hero .scan { position: absolute; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--accent) 20%, var(--accent) 80%, transparent); box-shadow: 0 0 16px rgba(94, 255, 136, .5);
+  background: linear-gradient(90deg, transparent, var(--accent) 20%, var(--accent) 80%, transparent); box-shadow: 0 0 16px rgba(46, 242, 196, .5);
   transform: translateY(var(--scan-rest, 478px)); }
 .hero .copy { position: absolute; left: var(--pad); top: clamp(56px, 6vw, 88px); width: min(860px, calc(100% - 2 * var(--pad))); }
 .hero h1 { margin: 0; font: 400 clamp(36px, 4.45vw, 64px)/1.06 var(--sans); letter-spacing: -0.04em; color: var(--accent); }

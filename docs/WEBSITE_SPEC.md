@@ -32,6 +32,9 @@ over it. Nothing is rounded except the pill and the cards. Everything eases out 
 
 ## 2. Tokens
 
+**Replaced 2026-12-25:** the site now uses ZeroDrift's own identity. The current logo, colours and checks are in
+[BRAND.md](BRAND.md); the table below is kept only as the record of the first palette.
+
 **Decided 2026-12-21 (Nour): use Ethiack's values.** The Figma "Tokens" collection was updated to match, so Figma
 and this table agree. Danger red, LightGBM orange, muted and line were kept (Ethiack has no equivalent, or the value
 was not measured). Panel `#112529` is Ethiack's measured dark teal used as the card tone (inferred use, VERIFY against

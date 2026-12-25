@@ -78,7 +78,7 @@ export default function Hero({ weekly, files, typeLabel }: { weekly: Weekly; fil
     const weight = (r: number) => Math.max(0, 1 - Math.abs(r - 1.5) / 2.2);
     const paint = () => {
       ctx.clearRect(0, 0, canvas.clientWidth, bandRows * size);
-      cur.forEach((a, i) => { if (a > 0.01) { ctx.fillStyle = `rgba(94,255,136,${a.toFixed(3)})`; ctx.fillRect((i % cols) * size, Math.floor(i / cols) * size, size, size); } });
+      cur.forEach((a, i) => { if (a > 0.01) { ctx.fillStyle = `rgba(46,242,196,${a.toFixed(3)})`; ctx.fillRect((i % cols) * size, Math.floor(i / cols) * size, size, size); } });
     };
     const setup = () => {
       const dpr = window.devicePixelRatio || 1;
