@@ -128,7 +128,7 @@
     }
     function draw() {
       ctx.clearRect(0, 0, canvas.clientWidth, rows * size);
-      cur.forEach((a, i) => { if (a > 0.01) { ctx.fillStyle = `rgba(94,255,136,${a.toFixed(3)})`; ctx.fillRect((i % cols) * size, Math.floor(i / cols) * size, size, size); } });
+      cur.forEach((a, i) => { if (a > 0.01) { ctx.fillStyle = `rgba(46,242,196,${a.toFixed(3)})`; ctx.fillRect((i % cols) * size, Math.floor(i / cols) * size, size, size); } });
     }
     function tick(t) {
       if (visible && !document.hidden && t - last > 80) {     // about 12 frames a second

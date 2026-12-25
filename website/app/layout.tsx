@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   description: "ZeroDrift, an E-JUST Deep Learning project: a residual-MLP malware detector on EMBER2024 features, tested against LightGBM and against a year of drift.",
   icons: { icon: asset("/img/favicon.svg") },
 };
-export const viewport: Viewport = { themeColor: "#0b191b", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#0b111c", width: "device-width", initialScale: 1 };
 
 // Applies a saved light theme before the first paint, so the page does not flash dark first.
 const themeScript = `try { if (localStorage.getItem("zd-theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) {}`;
