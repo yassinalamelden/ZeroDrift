@@ -9,12 +9,12 @@ export interface Point { x: number; y: number; split: "train" | "test" | "challe
 export interface LegendItem { color: string; text: string; ring?: boolean }
 
 // Two palettes, one per theme; the light one is darker so points stay visible on paper.
-const DARK = { clean: "rgba(126,154,148,.55)", caught: "#5eff88", missed: "#ff5c5c", train: "rgba(126,154,148,.35)", test: "rgba(200,255,217,.75)",
-  challenge: "#5eff88", dim: "rgba(126,154,148,.16)", star: "#f2a65a", label: "#e6f2ef", outline: "#061217", neighbour: "#ffffff",
-  family: ["#5eff88", "#f2a65a", "#7cc4ff", "#ff8fb1", "#ffd166", "#b69cff", "#56e0d0", "#ff5c5c"] };
-const LIGHT = { clean: "rgba(83,107,102,.45)", caught: "#12a150", missed: "#d32f2f", train: "rgba(83,107,102,.3)", test: "rgba(10,125,56,.75)",
-  challenge: "#c46a00", dim: "rgba(83,107,102,.13)", star: "#c46a00", label: "#0b191b", outline: "#ffffff", neighbour: "#0b191b",
-  family: ["#12a150", "#c46a00", "#1f77d0", "#d6336c", "#8a6d00", "#6f4bd8", "#0f8f80", "#c62828"] };
+const DARK = { clean: "rgba(135,150,174,.55)", caught: "#2ef2c4", missed: "#ff6b78", train: "rgba(135,150,174,.35)", test: "rgba(154,248,225,.75)",
+  challenge: "#2ef2c4", dim: "rgba(135,150,174,.16)", star: "#ffb547", label: "#d5ddea", outline: "#070b12", neighbour: "#ffffff",
+  family: ["#2ef2c4", "#ffb547", "#7cc4ff", "#ff8fb1", "#ffd166", "#a99cff", "#56e0d0", "#ff6b78"] };
+const LIGHT = { clean: "rgba(86,98,122,.45)", caught: "#00876b", missed: "#c8243a", train: "rgba(86,98,122,.3)", test: "rgba(0,120,95,.75)",
+  challenge: "#9a5600", dim: "rgba(86,98,122,.13)", star: "#9a5600", label: "#0b111c", outline: "#ffffff", neighbour: "#0b111c",
+  family: ["#00876b", "#9a5600", "#1f77d0", "#d6336c", "#8a6d00", "#5b47e0", "#0f8f80", "#c8243a"] };
 type Palette = typeof DARK;
 
 export function toPoints(data: MapData): Point[] {
