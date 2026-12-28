@@ -317,45 +317,113 @@ Full study: [report/wifi.md](report/wifi.md).
 
 ## 9. The website and the demos
 
-### Public website: https://yassinalamelden.github.io/ZeroDrift/
+There are two ways to see the project in a browser.
 
-The final website is a static Next.js site, deployed to GitHub Pages by GitHub Actions on every change to `website/`
-on `main`.
-- **Story page:** the problem, results, drift, continual updates and the embedding map.
-- **Explorer:** one real test or challenge file at a time, with ZeroDrift's and LightGBM's verdicts side by side.
-- Every number is read from the committed `results/` files.
+| | Public website | Live web demo |
+|---|---|---|
+| Where | https://yassinalamelden.github.io/ZeroDrift/ | `python -m app.web.server`, then http://127.0.0.1:8000 |
+| Built with | Next.js static export on GitHub Pages | FastAPI server with the real checkpoints |
+| Story page and explorer | Yes (scores saved when the site was built) | Yes (scored live by the model) |
+| Paste your own feature record | No | Yes |
+| Network and Wi-Fi logs (`/logs`) | No | Yes |
 
-| Story page (dark) | Explorer (dark) |
-|---|---|
-| ![](docs/brand/website-home-dark.jpg) | ![](docs/brand/website-explorer-dark.jpg) |
+The public site has no server, so it can't parse uploads or run a model. That is why `/logs` and pasting a record
+exist only in the live demo.
 
-| Explorer (light) | On a phone |
-|---|---|
-| ![](docs/brand/website-explorer-light.jpg) | <img src="docs/brand/website-home-phone-light.jpg" width="60%"> |
+### The public website, section by section
 
-### Live web demo (runs the model): `python -m app.web.server`
+https://yassinalamelden.github.io/ZeroDrift/ is deployed by GitHub Actions on every change to `website/` on `main`.
+Every number on it is read from the committed `results/` files.
 
-A FastAPI server at http://127.0.0.1:8000 that scores files with the real checkpoint.
+**The start page:**
+![Hero of the public website](docs/brand/website-home-dark.jpg)
 
-| Page | What it does |
-|---|---|
-| `/` | The story page |
-| `/explorer` | Filter files (missed, caught, false alarms), see the score against the threshold, the 8 nearest training files on the map, ZeroDrift vs LightGBM, a what-if slider for the false-alarm rate, search by SHA-256 or family, and paste your own EMBER2024 feature record |
-| `/logs` | Upload network logs (Zeek or a Wireshark CSV of Wi-Fi frames), described below |
+**The problem:** malware changes, a frozen model does not.
+![The problem](docs/screenshots/site-problem.jpg)
 
-**What `/logs` does with an upload:**
-- shows summary cards, a device list and a timeline per device;
-- scores Wi-Fi frames with the Wi-Fi model;
-- gives ZeroDrift's verdict for any downloaded file whose SHA-256 is in EMBER2024 (only the hash is compared);
-- replaces every MAC and IP address with a keyed hash as it is read, and keeps uploads in memory only.
+**The results:** LightGBM wins the table, and the site says so.
+![Results table](docs/screenshots/site-results.jpg)
 
-| Home (light) | Explorer (light) |
-|---|---|
-| ![](docs/brand/app-home-light.jpg) | ![](docs/brand/app-explorer-light.jpg) |
+**Drift over the 12 test weeks:** both models dip at week 59.
+![Weekly drift](docs/screenshots/site-drift.jpg)
 
-| Network logs (dark) | On a phone |
-|---|---|
-| ![](docs/brand/app-logs-dark.jpg) | <img src="docs/brand/app-home-phone-dark.jpg" width="60%"> |
+**How models age:** trained on weeks 1-12, they raise up to 5-6% false alarms.
+![How models age](docs/screenshots/site-ageing.jpg)
+
+**Continual updates:** a 2.5% label slice per block, and why most of the false-alarm fix is recalibration.
+![Continual updates](docs/screenshots/site-continual.jpg)
+
+**The embedding map:** where the model puts files, and where it gets lost. You can drag, zoom and switch the colouring.
+![Embedding map](docs/screenshots/site-map.jpg)
+
+**Where it fails:** challenge-set detection, the hardest groups, and the drift-cause result.
+![Where it fails](docs/screenshots/site-fails.jpg)
+
+**Team and links:**
+![Team](docs/screenshots/site-team.jpg)
+
+| Explorer (dark) | Explorer (light) | On a phone |
+|---|---|---|
+| ![](docs/brand/website-explorer-dark.jpg) | ![](docs/brand/website-explorer-light.jpg) | ![](docs/brand/website-home-phone-light.jpg) |
+
+### Trying files in the live demo (`/explorer`)
+
+Pick a real test or challenge file, or paste one EMBER2024 feature record, and the model scores it on the spot.
+
+The page shows:
+- the malware probability against the 1%-FPR threshold;
+- the decision in plain words;
+- the truth, family, week and split;
+- the 8 most similar training files in the 128-number embedding, and where the file lands on the map;
+- ZeroDrift's and LightGBM's verdicts side by side;
+- a what-if slider for the false-alarm rate.
+
+**Caught:** a challenge file that no antivirus detected when it was first seen. ZeroDrift gives it more than 0.99,
+and all 8 of its nearest training files are malware.
+![A caught challenge file](docs/screenshots/exp-caught.jpg)
+
+**Missed:** a *jalapeno* challenge file scored 0.08. Its nearest training files are clean, so the model lets it
+through, which is the failure explained in section 7.
+![A missed challenge file](docs/screenshots/exp-missed.jpg)
+
+**False alarm:** a clean test file that the model flags (0.91).
+![A false alarm](docs/screenshots/exp-falsealarm.jpg)
+
+**Your own record:** a pasted EMBER2024 feature record of a test file (family *jalapeno*), scored live, caught at
+more than 0.99. The record is only numbers; no program file is ever uploaded.
+![A pasted feature record](docs/screenshots/exp-paste-caught.jpg)
+
+### Network and Wi-Fi logs in the live demo (`/logs`)
+
+Upload Zeek logs (conn, dns, files) or a Wireshark CSV of Wi-Fi frames, up to 50 MB, or load one of the two samples.
+
+What the page does:
+- **Summary:** cards, a device list, a timeline per device, a filterable event table, and a detail pane that links
+  the records of one connection.
+- **Wi-Fi frames:** scored by the Wi-Fi model from section 8.
+- **Downloaded files:** a file whose SHA-256 is in the EMBER2024 test or challenge set gets ZeroDrift's verdict. Only
+  the hash is compared; no file is downloaded.
+- **Privacy:** every MAC and IP address is replaced by a keyed hash as it is read, and uploads are kept in memory
+  only.
+
+**Wi-Fi sample:** 20,000 real frames of the deauthentication capture, from the Wi-Fi model's test period. The model
+flags all 14,376 attack frames and none of the 5,624 normal ones, and the page finds 65 disconnect bursts.
+![Wi-Fi log loaded](docs/screenshots/logs-wifi-top.jpg)
+![Wi-Fi attack model, bursts and timeline](docs/screenshots/logs-wifi-view.jpg)
+
+**Zeek sample** (constructed, not real traffic): a port scan, failed DNS lookups, and three downloads.
+![Zeek log loaded](docs/screenshots/logs-zeek-view.jpg)
+
+Two of the downloads carry the hashes of real challenge files:
+- one that ZeroDrift catches;
+- one that it misses (LightGBM catches it);
+- the third hash is unknown.
+
+![ZeroDrift verdicts for downloaded files](docs/screenshots/logs-zeek-files.jpg)
+
+| Network logs (dark) | Home (light) | On a phone |
+|---|---|---|
+| ![](docs/brand/app-logs-dark.jpg) | ![](docs/brand/app-home-light.jpg) | ![](docs/brand/app-home-phone-dark.jpg) |
 
 ### Gradio demo: `python -m app.demo`
 
@@ -474,6 +542,13 @@ python -m scripts.build_site_data        # data of the final website, then see w
 ```
 
 These need the checkpoint in `checkpoints/<file_type>/zerodrift.pt`. Details are in [eval/README.md](eval/README.md), [app/README.md](app/README.md) and [website/README.md](website/README.md). The Wi-Fi commands are in [report/wifi.md](report/wifi.md#how-to-rebuild-these-numbers).
+
+### Share the live demo
+
+GitHub Pages serves only the static website; the explorer's pasted records and the log viewer need the Python server. Two ways to put it online:
+
+- **Quick link from your own machine:** start `python -m app.web.server`, then in a second terminal run `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8000` ([cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), free, no account). It prints a public `https://….trycloudflare.com` link that works while both stay open; the link changes on each run.
+- **Container:** `python -m scripts.build_space` assembles a 208 MB folder in `build/hf-space/` with a Dockerfile, which runs the demo without the big feature arrays. It can be uploaded to a Hugging Face Space (Docker Spaces need a paid plan) or run on any container host. Steps are in [deploy/hf-space/HOWTO.md](deploy/hf-space/HOWTO.md).
 
 ### Metrics
 
