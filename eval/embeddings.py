@@ -28,7 +28,7 @@ import torch
 from torch.nn import functional as F
 from tqdm import tqdm
 
-from data.dataset import load_split
+from data.dataset import features_available, load_split
 from data.preprocess import Scaler
 from models.checkpoint import checkpoint_path, load_checkpoint
 from models.resmlp import ZeroDrift
@@ -81,11 +81,15 @@ def load_embeddings(cfg: dict, run: str, device: str = "cpu") -> tuple[dict, Sca
     model, scaler, ckpt = load_checkpoint(ckpt_file, device)
     run_cfg = run_config(cfg, ckpt)
     path = cache_path(cfg, run)
-    if path.exists() and path.stat().st_mtime >= ckpt_file.stat().st_mtime:
+    # Without the feature arrays (the hosted demo) the cache cannot be rebuilt, so it is used whatever its date.
+    can_rebuild = features_available(run_cfg)
+    if path.exists() and (path.stat().st_mtime >= ckpt_file.stat().st_mtime or not can_rebuild):
         with np.load(path) as f:
             out = {s: {"logit": f[f"logit_{s}"], "z": f[f"z_{s}"]} for s in ALL_SPLITS}
         if all(len(out[s]["logit"]) == len(load_split(run_cfg, s).y) for s in ALL_SPLITS):
             return out, scaler, ckpt
+    if not can_rebuild:
+        raise FileNotFoundError(f"{path} is missing or does not match the data, and the feature arrays to rebuild it are not here")
     out = {}
     for split in ALL_SPLITS:
         logit, z = embed(model, scaler, load_split(run_cfg, split).X, desc=f"embedding {split}")

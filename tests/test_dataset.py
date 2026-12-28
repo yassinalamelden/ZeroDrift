@@ -110,3 +110,14 @@ def test_batches_line_up_with_labels_and_metadata(cfg):
 def test_evaluation_keeps_every_row_in_order(cfg):
     rows = torch.cat([r for _, _, r in make_loader(cfg, "test")])
     assert rows.tolist() == list(range(12 * ROWS_PER_WEEK))
+
+
+def test_split_loads_labels_and_metadata_without_the_feature_array(cfg):
+    """The hosted demo ships the metadata but not the arrays."""
+    with_x = load_split(cfg, "test")
+    y, meta = with_x.y.copy(), with_x.meta
+    del with_x  # Windows cannot delete a memory-mapped file
+    (processed_dir(cfg) / "X_test.npy").unlink()
+    without_x = load_split(cfg, "test")
+    assert without_x.X is None
+    assert (without_x.y == y).all() and without_x.meta.equals(meta)
