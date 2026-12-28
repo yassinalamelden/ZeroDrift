@@ -80,3 +80,12 @@ def test_map_needs_the_map_file(tiny):
 
 def test_the_page_builds(det):
     assert build_ui(det, "summary") is not None
+
+
+def test_signed_programs_can_be_featurized():
+    """thrember reads a signature's certificates with certs[:-1]; signify 0.8+ returns a store that cannot be
+    sliced, so turning any signed program into a record failed (requirements.txt pins signify below 0.8)."""
+    from signify.x509.context import CertificateStore
+
+    certs = CertificateStore(["root", "leaf"])
+    assert certs[:-1] == ["root"]

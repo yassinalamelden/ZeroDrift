@@ -251,7 +251,8 @@ def pick(header: list[str], names: list[str]) -> str | None:
     return next((n for n in names if n in header), None)
 
 
-def read_wireshark_csv(path: Path, header: list[str], h: Hasher, v: dict, scorer=None) -> tuple[pl.DataFrame, list[str]]:
+def read_wireshark_csv(path: Path, name: str, header: list[str], h: Hasher, v: dict,
+                       scorer=None) -> tuple[pl.DataFrame, list[str]]:
     c = {k: pick(header, names) for k, names in v["csv"].items()}
     cols = [x for x in c.values() if x]
     df = pl.read_csv(path, columns=cols, infer_schema=False)
@@ -271,29 +272,31 @@ def read_wireshark_csv(path: Path, header: list[str], h: Hasher, v: dict, scorer
         "log": ["wifi"] * df.height, "uid": [None] * df.height, "sha256": [None] * df.height,
         "bytes": [number(n, int) for n in sizes], "alert": [None] * df.height,
     }, schema=SCHEMA).with_columns(pl.Series("label", [text(x) for x in labels], pl.String))
-    df, warnings = score_frames(df, path, header, scorer, v)
+    df, warnings = score_frames(df, path, name, header, scorer, v)
     if not c["source"]:
-        warnings.insert(0, f"{path.name} has no 802.11 address fields ({', '.join(v['csv']['source'])}), so its frames "
+        warnings.insert(0, f"{name} has no 802.11 address fields ({', '.join(v['csv']['source'])}), so its frames "
                            f"cannot be told apart by device: they share one lane, '{ALL_FRAMES}', and disconnect bursts "
                            "are counted over all frames. (The WPA3 Attacks Dataset's CSVs have no addresses.)")
     return df, warnings
 
 
-def score_frames(df: pl.DataFrame, path: Path, header: list[str], scorer, v: dict) -> tuple[pl.DataFrame, list[str]]:
-    """Add the Wi-Fi model's score and predicted attack to every frame, if the CSV has the model's columns."""
+def score_frames(df: pl.DataFrame, path: Path, name: str, header: list[str], scorer,
+                 v: dict) -> tuple[pl.DataFrame, list[str]]:
+    """Add the Wi-Fi model's score and predicted attack to every frame, if the CSV has the model's columns.
+    Warnings name the file as uploaded (name), not the temporary copy that is read (path)."""
     if scorer is None:
         return df, []
     share = scorer.coverage(header)
     if share < v["model_min_columns"]:
         need = scorer.columns()
-        return df, [f"{path.name}: only {sum(c in header for c in need)} of the {len(need)} columns the Wi-Fi model reads "
+        return df, [f"{name}: only {sum(c in header for c in need)} of the {len(need)} columns the Wi-Fi model reads "
                     "are in this CSV, so its frames are not scored. Export all the fields of the WPA3 Attacks Dataset "
                     "(see report/wifi.md)."]
     cols = [c for c in scorer.columns() if c in header]
     frames = pl.read_csv(path, columns=cols, infer_schema=False)  # text, as in training (data/wifi.py)
     score, predicted = scorer.score(frames)
     df = df.with_columns(pl.Series("score", score, pl.Float64), pl.Series("predicted", predicted, pl.String))
-    warn = [] if share == 1 else [f"{path.name}: {len(cols)} of {len(scorer.columns())} model columns found; the "
+    warn = [] if share == 1 else [f"{name}: {len(cols)} of {len(scorer.columns())} model columns found; the "
                                   "missing ones are read as empty, so scores may be less reliable."]
     return df, warn
 
@@ -339,7 +342,7 @@ def read_file(path: Path, name: str, h: Hasher, v: dict, scorer=None) -> tuple[s
     fmt, header = sniff(path, name, v)
     warnings = []
     if fmt == "wireshark-csv":
-        df, warnings = read_wireshark_csv(path, header, h, v, scorer)
+        df, warnings = read_wireshark_csv(path, name, header, h, v, scorer)
     else:
         reader = read_zeek_tsv if fmt == "zeek-tsv" else read_zeek_json
         cols = {k: [] for k in SCHEMA}

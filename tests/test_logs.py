@@ -421,6 +421,14 @@ def test_wifi_csv_without_the_model_columns_or_addresses(monkeypatch, tmp_path, 
     assert any("no 802.11 address fields" in w for w in bare["warnings"])
     assert bare["devices"] == 1 and store.get(bare["id"]).events["score"].is_not_null().all()
     assert [l["device"] for l in store.timeline(bare["id"])["lanes"]] == ["all frames"]
+    # the server reads a temporary copy of each upload: warnings must name the file as uploaded
+    for upload, body in (("capture.csv", frames_csv(addresses=False)),
+                         ("thin_capture.csv", frames_csv(drop=("frame.len", "wlan.fc.retry")))):
+        tmp = tmp_path / "zd-log-x1y2z3"
+        tmp.write_text(body, encoding="utf-8")
+        warnings = store.add([(upload, tmp)])["warnings"]
+        assert warnings and all(w.startswith(f"{upload}:") or w.startswith(f"{upload} ") for w in warnings), warnings
+        assert not any("zd-log-" in w for w in warnings)
     # no model on the server: frames are shown without scores
     plain = LogStore(load_config(seed=False))
     info = plain.add(save(tmp_path, {"frames.csv": frames_csv()}))

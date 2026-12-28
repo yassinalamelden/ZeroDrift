@@ -1,7 +1,7 @@
 # Python 3.10+
 # EMBER2024 feature library (installs lightgbm, polars, scikit-learn, pefile, huggingface_hub)
 thrember @ git+https://github.com/FutureComputing4AI/EMBER2024.git@0ef753e81d98bf209f71b03cd331dfc190b5b54d
-signify>=0.7.1,<0.9  # 0.9 removed a class that thrember imports
+signify>=0.7.1,<0.8  # thrember slices the certificate list; from 0.8 it is not a list and signed files fail
 
 torch>=2.1          # on Kaggle/Colab keep the preinstalled CUDA build
 numpy
