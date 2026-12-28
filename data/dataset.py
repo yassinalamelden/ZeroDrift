@@ -27,24 +27,35 @@ def processed_dir(cfg: dict) -> Path:
 
 @dataclass
 class Split:
-    X: np.ndarray  # raw features, read from disk on demand
+    X: np.ndarray | None  # raw features, read from disk on demand; None when only the metadata is there
     y: np.ndarray  # 1 = malicious, 0 = benign
     meta: pl.DataFrame
 
 
+def features_available(cfg: dict) -> bool:
+    """False in the hosted demo, which ships the metadata and the saved embeddings but not the feature arrays."""
+    return all((processed_dir(cfg) / f"X_{name}.npy").exists() for name in ("train", "test", "challenge"))
+
+
 def load_split(cfg: dict, split: str) -> Split:
-    """Training and validation are different weeks of the same file; the other splits have their own."""
+    """Training and validation are different weeks of the same file; the other splits have their own.
+
+    Without the feature array (the hosted demo) X is None, and the labels and metadata still load.
+    """
     if split not in SPLITS:
         raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
     folder = processed_dir(cfg)
     name = "train" if split == "val" else split
-    X = np.load(folder / f"X_{name}.npy", mmap_mode="r")
+    x_path = folder / f"X_{name}.npy"
+    X = np.load(x_path, mmap_mode="r") if x_path.exists() else None
     meta = pl.read_parquet(folder / f"meta_{name}.parquet")
     if split != "challenge":  # the challenge files span all weeks
         first, last = cfg["data"][f"{split}_weeks"]
         # Rows are stored in week order, so a range of weeks is one block that stays memory-mapped.
         start, stop = np.searchsorted(meta["week"].to_numpy(), [first, last + 1])
-        X, meta = X[start:stop], meta[int(start) : int(stop)]
+        meta = meta[int(start) : int(stop)]
+        if X is not None:
+            X = X[start:stop]
         if not len(meta):
             raise ValueError(f"No {split} rows in weeks {first}-{last}")
     return Split(X, meta["label"].to_numpy(), meta)

@@ -70,3 +70,21 @@ def test_main_writes_the_family_scores(tiny, monkeypatch):
     row = pl.read_csv(f"{tiny['paths']['results']}/embeddings.csv").row(0, named=True)
     assert row["run"] == "zerodrift" and row["file_type"] == "Dot_Net"
     assert 0 <= row["embedding_top1"] <= 1 and row["query_files"] > 0
+
+
+def test_cache_is_used_whatever_its_date_when_the_arrays_are_missing(tiny):
+    """The hosted demo has the cache and the checkpoint but not the arrays, and file dates are not kept."""
+    emb, _, _ = em.load_embeddings(tiny, "zerodrift")
+    cache, ckpt_file = em.cache_path(tiny, "zerodrift"), checkpoint_path(tiny, "zerodrift")
+    os.utime(ckpt_file, (cache.stat().st_mtime + 10,) * 2)  # checkpoint looks newer than the cache
+    from data.dataset import processed_dir
+
+    for name in ("train", "test", "challenge"):
+        (processed_dir(tiny) / f"X_{name}.npy").unlink()
+    again, _, _ = em.load_embeddings(tiny, "zerodrift")
+    assert np.array_equal(again["test"]["logit"], emb["test"]["logit"])
+    cache.unlink()
+    import pytest
+
+    with pytest.raises(FileNotFoundError):
+        em.load_embeddings(tiny, "zerodrift")
